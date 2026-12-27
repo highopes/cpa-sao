@@ -27,6 +27,8 @@ type aoClient struct {
 	tokens     map[string]grant // by Agent Stream
 	registered map[string]bool  // by agent name
 	slots      chan struct{}    // limits the evaluations at the same time
+	failures   int              // checks in a row without an answer
+	pauseUntil time.Time
 }
 
 type grant struct {
@@ -187,8 +189,33 @@ func (a *aoClient) token(ctx context.Context, c *client) (string, error) {
 	return reply.Token, nil
 }
 
+const (
+	maxFailures = 3
+	pause       = 15 * time.Second
+)
+
 // evaluate asks Agent Control about one step. An error means "no decision", never "denied".
+// When Agent Control does not answer several times in a row, it is left alone for a while:
+// otherwise every request would wait for the timeout twice.
 func (a *aoClient) evaluate(c *client, s step) (*evaluation, error) {
+	a.mu.Lock()
+	paused := time.Now().Before(a.pauseUntil)
+	a.mu.Unlock()
+	if paused {
+		return nil, errors.New("Agent Control did not answer, waiting before the next try")
+	}
+	result, err := a.ask(c, s)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err == nil {
+		a.failures = 0
+	} else if a.failures++; a.failures >= maxFailures {
+		a.pauseUntil = time.Now().Add(pause)
+	}
+	return result, err
+}
+
+func (a *aoClient) ask(c *client, s step) (*evaluation, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(c.Control.TimeoutMS)*time.Millisecond)
 	defer cancel()
 	select {

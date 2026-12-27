@@ -115,7 +115,7 @@ bash deploy/scripts/10-prepare-namespace.sh && bash deploy/scripts/20-deploy.sh 
 
 - `deny` 和 `steer` 都会拦截；`steer` 的引导内容附在回答中（Roadmap R6）。`observe` 只记录。
 - 一个回答里有多个工具调用时，任何一个被拒绝就整体拦下（Roadmap R7）。
-- Agent Control 出错或超时（默认 2 秒）时，`fail_mode: open` 放行，`closed` 拦截。两种情况都记为“出错”，不会记成拒绝。
+- Agent Control 出错或超时（默认 2 秒）时，`fail_mode: open` 放行，`closed` 拦截。两种情况都记为“出错”，不会记成拒绝。连续 3 次没有回应后，15 秒内不再询问，直接按 `fail_mode` 处理，避免每次请求都等到超时。
 - 只有 Chat Completions 格式能检查内容。Responses 和 Anthropic 格式只做 `access` 检查，只记录基本的模型调用（Roadmap R2）。
 
 ## 5. 内容与隐私

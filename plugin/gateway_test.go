@@ -152,6 +152,29 @@ func TestNoDecision(t *testing.T) {
 	}
 }
 
+func TestSilentAgentControlIsLeftAlone(t *testing.T) {
+	h := start(t, "control: {timeout_ms: 50, checkpoints: {access: false, output: false}}\n"+baseClients)
+	h.ao.decide = func(map[string]any) (int, map[string]any) { time.Sleep(60 * time.Millisecond); return 0, nil }
+	for range 10 {
+		if h.run(exchange{scope: bankScope, body: hello, reply: says("hi")}) != says("hi") {
+			t.Fatal("the traffic must go on")
+		}
+	}
+	h.ao.mu.Lock() // the last evaluation may still be running
+	asked := len(h.ao.evaluations)
+	h.ao.decide = nil
+	h.ao.mu.Unlock()
+	if asked > maxFailures {
+		t.Errorf("asked %d times", asked)
+	}
+	h.g.live.Load().ao.pauseUntil = time.Time{}
+	h.run(exchange{scope: bankScope, body: hello, reply: says("hi")})
+	if h.ao.mu.Lock(); len(h.ao.evaluations) != asked+1 {
+		t.Error("it must be asked again after the pause")
+	}
+	h.ao.mu.Unlock()
+}
+
 func TestTokenIsRenewed(t *testing.T) {
 	h := start(t, baseClients)
 	h.ao.decide = func(step map[string]any) (int, map[string]any) {
