@@ -74,12 +74,14 @@ class Trace:
 
     def span(self, name: str, parent: str | None, begin: float, end: float, operation: str, **attributes) -> str:
         span_id = uuid.uuid4().hex[:16]
+        error = attributes.pop("error", None)
         values = {"gen_ai.operation.name": operation, "gen_ai.conversation.id": self.session, "cpa.client": "probe"}
         values.update({key.replace("__", "."): value for key, value in attributes.items() if value is not None})
         self.spans.append({
             "traceId": self.id, "spanId": span_id, **({"parentSpanId": parent} if parent else {}), "name": name, "kind": 1,
             "startTimeUnixNano": str(int((self.start + begin) * 1e9)), "endTimeUnixNano": str(int((self.start + end) * 1e9)),
-            "attributes": [{"key": key, "value": encode(value)} for key, value in values.items()]})
+            "attributes": [{"key": key, "value": encode(value)} for key, value in values.items()],
+            **({"status": {"code": 2, "message": error}} if error else {})})
         return span_id
 
     def agent(self, name, parent, begin, end, question, answer):
@@ -93,10 +95,10 @@ class Trace:
                          gen_ai__output__messages=[answer] if answer else None,
                          gen_ai__usage__input_tokens=tokens[0] if answer else None,
                          gen_ai__usage__output_tokens=tokens[1] if answer else None,
-                         gen_ai__response__time_to_first_chunk=0.2 if answer else None,
+                         splunk_ao__llm__time_to_first_token_ns=200_000_000 if answer else None,
                          gen_ai__tool__definitions=[{"type": "function", "name": "pinecone_retrieval", "description": "Search",
                                                      "parameters": {"type": "object"}}],
-                         error__type=error, cpa__upstream__status=error)
+                         splunk_ao__status_code=error, error=error and f"upstream answered {error}")
 
     def tool(self, name, parent, begin, end, call_id, arguments, outcome, **extra):
         return self.span(f"execute_tool {name}", parent, begin, end, "execute_tool", gen_ai__tool__name=name,
@@ -105,10 +107,10 @@ class Trace:
 
     def control(self, parent, at, name, stage, applies_to, action, matched, content):
         return self.span(name, parent, at, at + 0.05, "control", galileo__span__kind="control",
-                         agent_control__control_id=7, agent_control__control_name=name, agent_control__agent_name="cpa-probe",
+                         agent_control__control_id=7, agent_control__control_name=name, agent_control__agent_name="cpa-gateway-probe",
                          agent_control__check_stage=stage, agent_control__applies_to=applies_to,
                          agent_control__evaluator_name="regex", agent_control__action=action, agent_control__matched=matched,
-                         agent_control__confidence=1.0 if matched else 0.0, gen_ai__input__messages=[text("user", content)])
+                         agent_control__confidence=1.0 if matched else 0.0, cpa__guardrail__input=content)
 
 
 def encode(value) -> dict:
@@ -148,7 +150,7 @@ def coding(session: str, start: float) -> Trace:
     question, model = "修复 calc.py 的 bug，再让子 Agent 读 notes.txt。", "qwen3.7-flash"
     t, user = Trace(session, start), text("user", question)
     root = t.agent("codebuddy", None, 0, 12, question, "[Splunk AO] Blocked by control: probe-dangerous-command")
-    t.chat(root, 0, 0.5, model, [user], None, error="429")
+    t.chat(root, 0, 0.5, model, [user], None, error=429)
     t.chat(root, 1, 2, model, [user], calls(("c1", "Read", {"file_path": "calc.py"}), ("c2", "Read", {"file_path": "notes.txt"})),
            (23000, 90))
     t.tool("Read", root, 2, 2.1, "c1", {"file_path": "calc.py"}, "return a - b")
@@ -162,7 +164,7 @@ def coding(session: str, start: float) -> Trace:
     t.chat(root, 8.1, 9, model, [user], calls(("c5", "Bash", {"command": "rm -rf /"})))
     t.control(root, 9, "probe-dangerous-command", "pre", "tool_call", "deny", True, '{"tool":"Bash","arguments":{"command":"rm -rf /"}}')
     t.tool("Bash", root, 9.1, 9.1, "c5", {"command": "rm -rf /"}, "[Splunk AO] Blocked by control: probe-dangerous-command",
-           cpa__guardrail__action="deny", error__type="blocked")
+           cpa__guardrail__action="deny", splunk_ao__tags=["blocked"])
     return t
 
 
@@ -204,7 +206,7 @@ def run_cases(key: str, stream: str, cases: list[str]) -> None:
 
 
 def control(key: str, stream: str, content: str) -> None:
-    agent, base = "cpa-probe", "/api/v1"
+    agent, base = "cpa-gateway-probe", "/api/v1"  # at least 10 characters
     steps = [("trace", "probe-user"), ("tool", "probe-tool"), ("llm", "probe-access")]
 
     def call(path: str, body: dict, headers: dict) -> dict:
