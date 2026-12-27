@@ -34,9 +34,14 @@ kc port-forward "deployment/$RELEASE" 18317:"$CPA_PORT" >/dev/null 2>&1 &
 forward=$!
 trap 'kill "$forward" 2>/dev/null || true' EXIT
 for _ in $(seq 1 20); do curl -s -o /dev/null http://127.0.0.1:18317/healthz && break; sleep 0.5; done
-code="$(printf 'header = "Authorization: Bearer %s"\n' "$CPA_MANAGEMENT_KEY" \
-  | curl -s -o /dev/null -w '%{http_code}' -K - http://127.0.0.1:18317/v0/management/plugins || true)"
-[[ "$code" == 200 ]] && pass "management API through port-forward -> 200" || bad "management API through port-forward -> $code"
+plugins="$(printf 'header = "Authorization: Bearer %s"\n' "$CPA_MANAGEMENT_KEY" \
+  | curl -s -w '\n%{http_code}' -K - http://127.0.0.1:18317/v0/management/plugins || true)"
+[[ "${plugins##*$'\n'}" == 200 ]] && pass "management API through port-forward -> 200" || bad "management API through port-forward -> ${plugins##*$'\n'}"
+if [[ -n "${CPA_PLUGIN_IMAGE_REF:-}" ]]; then
+  # CPA goes on without a plugin that it cannot load, and then nothing is observed or controlled.
+  version="$(sed '$d' <<<"$plugins" | jq -r '.plugins[]? | select(.id == "splunk-ao" and .registered and .effective_enabled) | .metadata.version // "unknown"' 2>/dev/null || true)"
+  [[ -n "$version" ]] && pass "plugin splunk-ao $version is active" || bad "plugin splunk-ao is not active: kubectl -n $NS logs deployment/$RELEASE | grep splunk-ao"
+fi
 kill "$forward" 2>/dev/null || true
 
 if [[ $COMPARE == 1 ]]; then
