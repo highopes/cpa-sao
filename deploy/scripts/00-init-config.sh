@@ -13,7 +13,7 @@ source "$(dirname "$0")/lib.sh"
 imports=()
 while [[ $# -gt 0 ]]; do
   [[ "$1" == --import && $# -ge 4 && "$2" == CPA_* ]] || die "usage: $0 [--import SETTING FILE NAME]..."
-  [[ -f "$3" ]] || die "file not found: $3"
+  [[ -r "$3" ]] || die "cannot read $3"
   imports+=("$2" "$3" "$4"); shift 4
 done
 need kubectl; need python3
