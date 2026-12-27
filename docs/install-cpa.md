@@ -74,9 +74,9 @@ kubectl -n cpa logs deploy/cpa -c cpa --since=5m | grep public-check     # 在 <
 | 应用 | 提供商 | 模型 |
 | --- | --- | --- |
 | multi-agent-bank | OpenAI | `gpt-6-luna` |
-| CodeBuddy | 百炼 | `qwen3.5-flash` |
+| CodeBuddy | 百炼 | `qwen3.7-flash` |
 
-`qwen3.7-flash`（百炼）是 multi-agent-bank 的备用模型。
+`qwen3.7-flash` 也是 multi-agent-bank 恢复直连时使用的模型。
 
 修改后执行：
 
