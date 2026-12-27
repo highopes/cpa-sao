@@ -49,7 +49,8 @@ class Endpoint:
             sock = self.context.wrap_socket(sock, server_hostname=self.host)
         connection = http.client.HTTPConnection(self.host, timeout=120)
         connection.sock = sock
-        headers = {"Host": self.host, "Content-Type": "application/json"}
+        # The session makes these requests easy to tell apart from real traffic in Splunk AO.
+        headers = {"Host": self.host, "Content-Type": "application/json", "X-Session-ID": "gateway-check", "X-Agent-Id": "gateway-check"}
         token = self.key if key is None else key
         if token:
             headers["Authorization"] = "Bearer " + token

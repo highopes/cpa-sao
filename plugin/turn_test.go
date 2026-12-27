@@ -202,8 +202,12 @@ func TestTurnBoundaries(t *testing.T) {
 		h := start(t, baseClients)
 		h.run(exchange{scope: bankScope, body: question, reply: says("hi")})
 		h.run(exchange{scope: bankScope, body: question, reply: says("hi")})
-		if got := len(h.export()); got != 2 {
-			t.Fatalf("%d traces", got)
+		traces := h.export()
+		if len(traces) != 2 {
+			t.Fatalf("%d traces", len(traces))
+		}
+		if root := traces[0].spans[0]; root.Attributes["gen_ai.conversation.id"] == root.TraceID {
+			t.Error("AO loses a trace whose session has the same ID")
 		}
 	})
 	t.Run("the calls of an earlier turn in the history do not matter", func(t *testing.T) {

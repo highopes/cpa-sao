@@ -64,7 +64,7 @@ python3 plugin/tools/ao_probe.py cpa.conf --stream-id <STREAM_ID> control "What 
 | 接口 | `https://ingest-service.galileo.svc.cluster.local:8081/otel/v1/traces`，OTLP/JSON，可用 gzip；用 AO 的内部 CA |
 | 请求头 | `Splunk-AO-API-Key`、`project`、`logstreamid` |
 | Trace ID | 要是 UUIDv4 的 32 位十六进制，否则会被改写，原值放在 `external_id` |
-| 会话 | 按 `gen_ai.conversation.id` 聚合 |
+| 会话 | 按 `gen_ai.conversation.id` 聚合。**不能与 trace ID 相同**，否则接口返回成功，trace 却会消失 |
 | 到达顺序 | 不影响结果；重发相同的 span ID 是覆盖，不会重复 |
 | 子 Agent | 挂在父 Agent 下，与触发它的工具平级 |
 | 首 token 时间 | 只认 `splunk_ao.llm.time_to_first_token_ns`，整数 |

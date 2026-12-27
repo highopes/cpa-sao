@@ -242,7 +242,7 @@ func (g *gateway) newTurn(r *request, session string, now time.Time) *turn {
 	id[6], id[8] = id[6]&0x0f|0x40, id[8]&0x3f|0x80 // AO rewrites trace IDs that are not a UUIDv4
 	t := &turn{id: hex.EncodeToString(id), scope: r.scope, client: r.client, last: now,
 		sampled: r.client.Observe.Enabled && mathrand.Float64() < r.client.Observe.SampleRate}
-	t.session = first(session, t.id)
+	t.session = first(session, "cpa-"+t.id) // equal IDs would make AO lose the trace without an error
 	g.turns[t] = true
 	return t
 }
