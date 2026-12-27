@@ -295,6 +295,7 @@ func (g *gateway) beforeRequest(raw []byte) (any, error) {
 		r.turn.checkedInput = r.question
 	}
 	if blocked == "" {
+		r.span.start = time.Now() // the checks are not part of the model call
 		return nil, nil
 	}
 	r.span.dropped = true // the model is never called
@@ -603,6 +604,7 @@ func (g *gateway) onChunk(raw []byte) (any, error) {
 // conclude checks and records one complete choice of an answer. It returns the text that must
 // replace the choice, or "".
 func (g *gateway) conclude(r *request, a *answer, model string) (blocked string) {
+	arrived := time.Now()
 	points, steps, c := r.client.Control.Checkpoints, []step{}, r.client
 	for _, call := range a.calls {
 		call.Type = first(call.Type, "function")
@@ -624,16 +626,15 @@ func (g *gateway) conclude(r *request, a *answer, model string) (blocked string)
 	if r.turn.closed {
 		return blocked
 	}
-	now := time.Now()
 	r.answered = true
-	g.recordAnswer(r, a, first(model, r.model), now)
+	g.recordAnswer(r, a, first(model, r.model), arrived)
 	switch {
 	case blocked != "":
 		r.agent.output = blocked
 	case len(a.calls) > 0:
 		r.called = true
 		for _, call := range a.calls {
-			g.newCall(r, call, now)
+			g.newCall(r, call, time.Now())
 		}
 	default:
 		r.agent.output = c.capture(c.Observe.Capture.ModelOutput, a.text.String())

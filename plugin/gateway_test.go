@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -94,6 +95,18 @@ func TestDeniedOutput(t *testing.T) {
 	}
 	if got := h.run(exchange{scope: bankScope, body: hello, chunks: []string{delta(`{"content":"all "}`, ""), delta(`{"content":"good"}`, ""), delta(`{}`, "stop")}}); !strings.Contains(got, `"content":"all good"`) {
 		t.Errorf("a harmless answer must arrive complete: %s", got)
+	}
+}
+
+func TestChecksAreNotPartOfTheModelCall(t *testing.T) {
+	h := start(t, baseClients)
+	h.ao.decide = func(map[string]any) (int, map[string]any) { time.Sleep(20 * time.Millisecond); return 0, nil }
+	h.run(exchange{scope: bankScope, body: hello, reply: says("hi")})
+	chat := h.one().spans[1]
+	begin, _ := strconv.ParseInt(chat.Start, 10, 64)
+	end, _ := strconv.ParseInt(chat.End, 10, 64)
+	if took := time.Duration(end - begin); took > 15*time.Millisecond {
+		t.Errorf("the model call took %s", took)
 	}
 }
 
