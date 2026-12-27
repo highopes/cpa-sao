@@ -1,0 +1,76 @@
+# Settings of the splunk-ao plugin, see docs/plugin-guide.md.
+#
+# 10-prepare-namespace.sh writes this file into the CPA configuration. ${NAME} is a value from
+# cpa.conf, ${SCOPE:client} identifies a client by its CPA key without revealing the key.
+# After a change: bash deploy/scripts/10-prepare-namespace.sh && bash deploy/scripts/20-deploy.sh
+enabled: true
+priority: 100
+
+ao:
+  otlp_endpoint: https://ingest-service.galileo.svc.cluster.local:8081/otel/v1/traces
+  agent_control_url: http://agent-control.galileo.svc.cluster.local:8000/api/v1
+  api_key_file: /etc/splunk-ao/api-key
+  ca_file: /etc/splunk-ao/ca.crt
+  project: ${CPA_AO_PROJECT}
+
+# What AO gets to see. Agent Control always evaluates the original text.
+observe:
+  enabled: true
+  sample_rate: 1.0
+  capture:                  # content that is switched off becomes "[not captured]"
+    user_input: true
+    model_output: true
+    system_prompt: true
+    tool_definitions: true
+    tool_arguments: true
+    tool_results: true
+    reasoning: false
+  max_field_bytes: 32768
+  redact: []                # regular expressions; matches become [REDACTED]
+  exclude_models: []
+  exclude_purposes: []      # values of X-Agent-Purpose, e.g. auxiliary requests of a client
+
+# What Agent Control is asked before it happens.
+control:
+  enabled: ${CPA_AO_CONTROL}
+  fail_mode: open           # open: let pass when Agent Control gives no decision; closed: block
+  timeout_ms: 2000
+  deny_status: 200          # 200: the reason appears as the answer of the model; or 403
+  checkpoints:
+    access: true            # client, model, agent and tools of every request
+    user_input: true        # the words of the user, once per turn
+    tool_call: true         # every tool call, before the client gets to execute it
+    tool_result: false      # results of tools, before the model reads them
+    output: true            # the final answer of requests without streaming
+    stream_output: false    # the same with streaming; holds the whole answer back
+
+# One entry per application. "observe" and "control" can be set here as well.
+# coverage: full | usage_only (no content, no checks) | none. Write none, never off.
+clients:
+  - name: multi-agent-bank
+    coverage: full
+    caller_scope: ${SCOPE:multi-agent-bank}
+    agent_stream: multi-agent-bank-gateway
+    agent_stream_id: ${CPA_AO_STREAM_ID_MULTI_AGENT_BANK}
+    default_agent: brahe-bank-supervisor-agent
+    retriever_tools: [pinecone_retrieval]
+
+  - name: codebuddy
+    coverage: full
+    caller_scope: ${SCOPE:codebuddy}
+    agent_stream: codebuddy
+    agent_stream_id: ${CPA_AO_STREAM_ID_CODEBUDDY}
+    user_input_tag: user_query
+
+  # Codex is instrumented by DefenseClaw. When it is connected to CPA, exempt it here, so that
+  # nothing is observed and evaluated twice:
+  # - name: codex
+  #   coverage: none
+  #   caller_scope: ${SCOPE:codex}
+  #   user_agent_prefixes: [codex-tui/, codex_cli_rs/, codex_exec/]
+
+# Keys that are not listed above, and requests whose key and User-Agent do not agree.
+unknown_client:
+  coverage: full
+  agent_stream: unknown-clients
+  agent_stream_id: ${CPA_AO_STREAM_ID_UNKNOWN}

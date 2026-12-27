@@ -11,6 +11,13 @@ image:
   digest: ""
   pullPolicy: IfNotPresent
 
+# The splunk-ao plugin. Without a digest, CPA runs without it.
+plugin:
+  repository: ""
+  digest: ""
+  # Secret with keys api-key and ca.crt; default <release>-splunk-ao.
+  secretName: ""
+
 # Secret with key config.yaml; default <release>-config.
 configSecretName: ""
 # Changes when the Secret changes, so that the Pod is replaced.

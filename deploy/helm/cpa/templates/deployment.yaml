@@ -45,6 +45,22 @@ spec:
               readOnly: true
             - name: data
               mountPath: /data
+        {{- with .Values.plugin }}
+        {{- if .digest }}
+        - name: plugin
+          image: {{ .repository }}@{{ required "plugin.digest" .digest }}
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c", "mkdir -p /data/plugins/linux/amd64 && cp /plugin/splunk-ao.so /data/plugins/linux/amd64/"]
+          securityContext:
+            {{- include "cpa.containerSecurity" $ | nindent 12 }}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+        {{- end }}
+        {{- end }}
       containers:
         - name: cpa
           image: {{ include "cpa.image" . }}
@@ -81,7 +97,18 @@ spec:
               mountPath: /data
             - name: tmp
               mountPath: /tmp
+            {{- if .Values.plugin.digest }}
+            - name: splunk-ao
+              mountPath: /etc/splunk-ao
+              readOnly: true
+            {{- end }}
       volumes:
+        {{- if .Values.plugin.digest }}
+        - name: splunk-ao
+          secret:
+            secretName: {{ default (printf "%s-splunk-ao" .Release.Name) .Values.plugin.secretName }}
+            defaultMode: 0440
+        {{- end }}
         - name: config
           secret:
             secretName: {{ default (printf "%s-config" .Release.Name) .Values.configSecretName }}

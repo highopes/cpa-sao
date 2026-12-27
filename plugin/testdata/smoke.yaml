@@ -1,0 +1,17 @@
+# The least that CPA needs to load the plugin; used by build-image.sh.
+config-version: 8
+server: {port: 8317, commercial-mode: true, kv-store: {disabled: true}}
+access: {api-keys: [smoke]}
+plugins:
+  enabled: true
+  dir: plugins
+  configs:
+    splunk-ao:
+      enabled: true
+      ao:
+        otlp_endpoint: http://127.0.0.1:9/
+        agent_control_url: http://127.0.0.1:9
+        api_key_file: key
+        project: smoke
+      control: {enabled: false}
+      unknown_client: {agent_stream_id: smoke}

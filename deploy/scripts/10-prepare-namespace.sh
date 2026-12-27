@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Prepare the namespace (idempotent): namespace, TLS certificate and CPA configuration.
-# Writes only to CPA_NAMESPACE. Run it again, followed by 20-deploy.sh, after changing
-# cpa.conf.
+# Prepare the namespace (idempotent): namespace, TLS certificate, CPA configuration, and the
+# AO key and CA for the plugin. Writes only to CPA_NAMESPACE. Run it again, followed by
+# 20-deploy.sh, after changing cpa.conf or deploy/splunk-ao.yaml.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 start_log prepare-namespace
@@ -28,6 +28,7 @@ current_cert > "$ROOT/.work/cpa-ca.crt"
 openssl x509 -in "$ROOT/.work/cpa-ca.crt" -noout -enddate -ext subjectAltName | sed 's/^/  /'
 
 write_config_secret
+if [[ -n "${CPA_PLUGIN_IMAGE_REF:-}" ]]; then write_plugin_secret; fi
 kc get secret,configmap -o custom-columns=KIND:.kind,NAME:.metadata.name --no-headers \
   | grep -vE 'kube-root-ca.crt|sh\.helm\.release' | sed 's/^/  /'
 log "done; clients outside the cluster must trust .work/cpa-ca.crt (public certificate, no key)"

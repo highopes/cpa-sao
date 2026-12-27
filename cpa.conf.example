@@ -50,5 +50,14 @@ CPA_CLIENT_MODEL_CODEBUDDY="qwen3.7-flash"
 CPA_MANAGEMENT_KEY="ReplaceMe"
 
 # --- Splunk AO --------------------------------------------------------------------
-# Organisation-level API key, see docs/ao-setup.md. Empty: only CPA, without Splunk AO.
+# The plugin, <repository>@sha256:<digest>. Empty: only CPA, without Splunk AO.
+CPA_PLUGIN_IMAGE_REF=""
+# Organisation-level API key and the IDs of the Agent Streams, see docs/ao-setup.md. What is
+# observed and controlled is set in deploy/splunk-ao.yaml.
 CPA_AO_API_KEY=""
+CPA_AO_PROJECT="cpa-gateway"
+CPA_AO_STREAM_ID_MULTI_AGENT_BANK=""
+CPA_AO_STREAM_ID_CODEBUDDY=""
+CPA_AO_STREAM_ID_UNKNOWN=""
+# false: observe only. true: ask Agent Control as well.
+CPA_AO_CONTROL="false"

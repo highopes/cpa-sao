@@ -58,12 +58,26 @@ write_config_secret() {
     | apply_stdin
 }
 
+# The AO key and the internal CA of AO, for the plugin. A new key needs no restart: Kubernetes
+# updates the mounted file within a minute or two, and the plugin reads it every time.
+write_plugin_secret() {
+  local ca
+  ca="$(kubectl -n galileo get configmap galileo-internal-ca-cert -o jsonpath='{.data.ca\.crt}')"
+  [[ "$ca" == *"BEGIN CERTIFICATE"* ]] || die "cannot read the internal CA of Splunk AO"
+  log "secret $RELEASE-splunk-ao"
+  printf '%s' "$CPA_AO_API_KEY" \
+    | kc create secret generic "$RELEASE-splunk-ao" --from-file=api-key=/dev/stdin --from-literal=ca.crt="$ca" \
+        --dry-run=client -o yaml \
+    | apply_stdin
+}
+
 deploy_release() { # REPLICAS
   log "helm upgrade --install $RELEASE (replicas $1)"
   jq -n --argjson replicas "$1" --arg image "${CPA_IMAGE_REF%@*}" --arg digest "${CPA_IMAGE_REF#*@}" \
     --arg version "$(kc get secret "$RELEASE-config" -o jsonpath='{.metadata.resourceVersion}')" \
-    --arg class "$CPA_INGRESS_CLASS" --arg host "$CPA_HOST" '
+    --arg class "$CPA_INGRESS_CLASS" --arg host "$CPA_HOST" --arg plugin "${CPA_PLUGIN_IMAGE_REF:-}" '
     {replicaCount: $replicas, image: {repository: $image, digest: $digest}, configVersion: $version,
+     plugin: (($plugin + "@") | split("@") | {repository: .[0], digest: .[1]}),
      ingress: {className: $class, host: $host}}' \
     | helm upgrade --install "$RELEASE" "$CHART_DIR" -n "$NS" -f - --history-max 20 --wait --timeout 5m \
     | grep -E '^(STATUS|REVISION):'
