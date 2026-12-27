@@ -10,7 +10,8 @@
 # and model below. --headers also turns on the session and agent request headers (needs an application
 # image with APP_MODEL_GATEWAY_HEADERS). URL and key come from cpa.conf, so the bank
 # configuration holds the upstream key only while it is connected to the upstream.
-# Switching replaces the Pod: open chats are lost.
+# Switching replaces the Pod (open chats are lost) and restores the initial supervisor
+# prompt in the variant that fits the model.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 UPSTREAM_PROVIDER=bailian
@@ -72,6 +73,9 @@ if action != "status":
     put(URL, url)
     put(KEY, key)
     put(MODEL, models[action])
+    openai = models[action].startswith("gpt-")
+    put("GALILEO_APP_MODEL_PROVIDER", "openai" if openai else "bailian")
+    put("GALILEO_BASELINE_PROMPT_VARIANT", "openai" if openai else "qwen")
     put(FLAG, headers)
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=bank.parent, prefix="kup.conf.imlab.", delete=False) as handle:
         handle.writelines(lines)
@@ -85,7 +89,7 @@ PY
 
 if [[ "$ACTION" != status ]]; then
   log "$(bank_settings "$ACTION")"
-  bash "$BANK_DIR/deploy/imlab/10-prepare-namespace.sh"
+  bash "$BANK_DIR/deploy/imlab/10-prepare-namespace.sh" --reset-prompt
   bash "$BANK_DIR/deploy/imlab/20-deploy.sh"
 fi
 log "$(bank_settings status)"
