@@ -48,3 +48,7 @@ CPA_CLIENT_MODEL_CODEBUDDY="qwen3.7-flash"
 # Only a bcrypt hash of this key reaches the cluster. The API answers to local
 # connections only: use kubectl port-forward.
 CPA_MANAGEMENT_KEY="ReplaceMe"
+
+# --- Splunk AO --------------------------------------------------------------------
+# Organisation-level API key, see docs/ao-setup.md. Empty: only CPA, without Splunk AO.
+CPA_AO_API_KEY=""
