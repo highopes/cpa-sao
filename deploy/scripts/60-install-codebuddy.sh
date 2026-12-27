@@ -3,7 +3,7 @@
 # that host. The client key is read from standard input:
 #
 #   <print the key> | bash deploy/scripts/60-install-codebuddy.sh --node-ip IP --ca FILE \
-#       [--model qwen-flash] [--other-model gpt-6-luna] [--host cpa.imlab.internal] \
+#       [--model qwen3.5-flash] [--other-model gpt-6-luna] [--host cpa.imlab.internal] \
 #       [--port 31443] [--node /usr/bin/node] [--version 2.192.0]
 #   bash deploy/scripts/60-install-codebuddy.sh --uninstall
 #
@@ -13,7 +13,7 @@
 set -euo pipefail
 HOST=cpa.imlab.internal PORT=31443 VERSION=2.192.0 NODE=/usr/bin/node NODE_IP="" CA=""
 PREFIX=/opt/codebuddy CONF=/etc/codebuddy-cpa COMMAND=/usr/local/bin/codebuddy
-MODEL=qwen-flash OTHER_MODEL=gpt-6-luna
+MODEL=qwen3.5-flash OTHER_MODEL=gpt-6-luna
 HOSTS_MARK="# cpa-sao: CPA gateway (ingress NodePort)"
 die() { echo "ERROR: $*" >&2; exit 1; }
 [[ "$(id -u)" == 0 ]] || die "run as root"

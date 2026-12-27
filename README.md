@@ -26,7 +26,7 @@ flowchart LR
   cb -->|"HTTPS + 客户端 Key"| ing --> cpa
   bank -->|"集群内 HTTP + 客户端 Key"| cpa
   bank -->|"直连"| pc["Pinecone"]
-  cpa -->|"上游 Key"| ali["百炼<br/>qwen-flash"]
+  cpa -->|"上游 Key"| ali["百炼<br/>qwen3.5-flash"]
   cpa -->|"上游 Key"| oai["OpenAI<br/>gpt-6-luna"]
   cpa -.->|"异步 OTLP/JSON"| ingest
   cpa -.->|"同步评估"| ac
