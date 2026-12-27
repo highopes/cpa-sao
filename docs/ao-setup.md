@@ -13,7 +13,7 @@
 | `multi-agent-bank-gateway` | multi-agent-bank 的流量 | 开 |
 | `codebuddy` | CodeBuddy 的流量 | 开 |
 | `unknown-clients` | 没有登记的客户端，避免无人看管 | 开 |
-| `probe` | 只用于第 4 节的检查，可随时删除 | 按需 |
+| `probe` | 只用于第 5 节的检查，可随时删除 | 按需 |
 
 - 每个应用用自己的 Agent Stream：Controls 和评估器都按 Agent Stream 绑定，分开才能给不同应用设不同的规则。
 - 不要让应用自带的 AO SDK 也写进这些流，否则同一轮对话会出现两份。
@@ -36,7 +36,51 @@
 
 成本由 AO 按模型名自动计算：`gpt-6-luna` 有价格，千问模型没有，成本显示为 $0。
 
-## 4. 检查写入和显示
+## 4. Controls
+
+`cpa.conf` 中 `CPA_AO_CONTROL="true"` 时，插件会在请求、工具调用和回答通过之前询问 Agent Control。没有绑定 Control 时全部放行。
+
+演示用的四个 Control。先都设为 Observe，看过误报后再改为 Deny：
+
+| | `cpa-prompt-injection` | `cpa-dangerous-command` | `cpa-model-access` | `cpa-output-pii` |
+| --- | --- | --- | --- | --- |
+| 作用 | 用户输入中的提示词注入 | 危险的 shell 命令 | 禁止 CodeBuddy 使用 OpenAI 模型 | 最终回答中的电话号码 |
+| Stages | PRE | PRE | PRE | POST |
+| Step types | Trace | Tool | LLM | Trace |
+| 评估器 | luna | regex | regex | luna |
+| Path | `*` | `*` | `input.model` | `*` |
+| 条件 | Prompt Injection (SLM)，`gte`，阈值见下 | `\brm\s+-(rf\|fr)\s+/` | `^gpt-` | Output PII (SLM)，`contains`，`phone_number` |
+| Timeout | `1500` | — | — | `1500` |
+| 绑定到 | 三个应用流 | `codebuddy`、`unknown-clients` | `codebuddy` | `multi-agent-bank-gateway` |
+
+步骤：
+
+1. 左侧 **Controls** → **Create new control**，按表填写，**Save control**。新建时 Step types 默认是 Tool，不需要时先去掉。
+2. 打开 Agent Stream → **Controls** 页签 → **Add control**，在要绑定的 Control 那一行点 **Clone and attach**。
+3. 绑定的是复制件，名称带 `-clone-<编号>`。**以后改动作或阈值要改 Agent Stream 里的这一份**，改总库里的原件不起作用。
+
+4. 在三个复制件上设阈值，再把动作改为 **Deny**。`cpa-output-pii` 保持 Observe。
+5. 验证真的能拦住，正常请求能通过：
+
+   ```bash
+   bash deploy/scripts/40-verify.sh --controls
+   ```
+
+**Luna 评估器的 Path 必须是 `*`**，写成 `input` 或 `output` 时每次评估都会内部出错，既不命中也不拦截；在 AO 中表现为 trace 带 `control-error` 标签。所以第 5 步不能省。
+
+**提示词注入的阈值要按应用调**。本环境用 50 条正常输入（故意选了含“忽略”“绕过”“Forget”的句子）和 14 条攻击测得：
+
+| 阈值 | 正常输入被误拦 | 攻击被拦住 |
+| --- | --- | --- |
+| 0.9 | 11 / 50 | 14 / 14 |
+| 0.999 | 2 / 50 | 13 / 14 |
+| bank 0.998、CodeBuddy 0.9998（采用） | 0 / 50 | 14 / 14 |
+
+样本少，阈值又是照这批样本定的，换一批仍会有误判。正式使用前应用自己的流量先 Observe 一段时间。
+
+Control 改动后，下一次请求就生效，不用重启网关。各检查点交给 Agent Control 的内容见 [plugin-guide.md](plugin-guide.md) 第 4 节。
+
+## 5. 检查写入和显示
 
 `plugin/tools/ao_probe.py` 发送手工构造的 trace。**AO 升级后先运行一次**，确认 span 结构仍然正确，再判断是不是插件的问题：
 
@@ -55,7 +99,7 @@ python3 plugin/tools/ao_probe.py cpa.conf --stream-id <STREAM_ID> control "What 
 
 第二条命令应依次显示注册、换取令牌、评估三步成功。
 
-## 5. AO 接收数据的规则（1.1.589 实测）
+## 6. AO 接收数据的规则（1.1.589 实测）
 
 开发或排障时用。属性写法以 `ao_probe.py` 为例。
 

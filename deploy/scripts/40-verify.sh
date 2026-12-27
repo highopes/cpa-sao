@@ -4,19 +4,32 @@
 #
 #   bash deploy/scripts/40-verify.sh                    # gateway checks
 #   bash deploy/scripts/40-verify.sh --compare-direct   # also compare with the upstream itself
+#   bash deploy/scripts/40-verify.sh --controls [NAME,NAME...]
+#        only check that Splunk AO really blocks: these Controls of docs/ao-setup.md are set to
+#        Deny (default: all but cpa-output-pii), and harmless requests pass
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 COMPARE=0
+CONTROLS=""
 case "${1:-}" in
   "") ;;
   --compare-direct) COMPARE=1 ;;
-  *) die "usage: $0 [--compare-direct]" ;;
+  --controls) CONTROLS="${2:-cpa-prompt-injection,cpa-dangerous-command,cpa-model-access}" ;;
+  *) die "usage: $0 [--compare-direct | --controls [NAME,NAME...]]" ;;
 esac
 start_log verify
 load_settings
 fail=0
 pass() { log "PASS  $*"; }
 bad()  { log "FAIL  $*"; fail=1; }
+finish() { if [[ $fail == 0 ]]; then log "ALL PASS"; else log "SOME CHECKS FAILED"; exit 1; fi; }
+
+if [[ -n "$CONTROLS" ]]; then
+  gateway_target
+  python3 "$CHECK_TOOL" "$CONFIG_FILE" --service "$SERVICE_IP:$CPA_PORT" --controls "$CONTROLS" || fail=1
+  finish
+  exit 0
+fi
 
 if kc rollout status "deployment/$RELEASE" --timeout=60s >/dev/null 2>&1; then pass "Deployment ready"; else bad "Deployment not ready"; fi
 [[ "$(kc get deployment "$RELEASE" -o jsonpath='{.spec.template.spec.containers[0].image}')" == "$CPA_IMAGE_REF" ]] \
@@ -48,4 +61,4 @@ if [[ $COMPARE == 1 ]]; then
   log "the same requests to the upstream directly and through the gateway"
   python3 "$CHECK_TOOL" "$CONFIG_FILE" --service "$SERVICE_IP:$CPA_PORT" --compare-direct || fail=1
 fi
-if [[ $fail == 0 ]]; then log "ALL PASS"; else log "SOME CHECKS FAILED"; exit 1; fi
+finish
