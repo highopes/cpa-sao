@@ -84,13 +84,16 @@ Trace 上的标签便于在列表中筛选：
 
 ## 3. 安装与开关
 
-`cpa.conf` 中的设置：
+先按 [ao-setup.md](ao-setup.md) 在 `cpa.conf` 中填好 `CPA_AO_API_KEY` 和 `CPA_AO_STREAM_ID_*`，再用一条命令切换：
 
-| 设置 | 作用 |
-| --- | --- |
-| `CPA_PLUGIN_IMAGE_REF` | 插件镜像。留空就是不带插件的 CPA |
-| `CPA_AO_API_KEY`、`CPA_AO_STREAM_ID_*` | 见 [ao-setup.md](ao-setup.md) |
-| `CPA_AO_CONTROL` | `false` 只观测，`true` 同时控制 |
+```bash
+bash deploy/scripts/30-switch-ao.sh observe    # 只观测
+bash deploy/scripts/30-switch-ao.sh control    # 观测加控制
+bash deploy/scripts/30-switch-ao.sh off        # 不加载插件，回到原版 CPA
+bash deploy/scripts/30-switch-ao.sh status     # 当前状态和每个应用生效的设置
+```
+
+每次约 20 秒，会替换 CPA 的 Pod。正在进行的请求可以完成，没发完的 trace 会先发出去。升级插件时改 `cpa.conf` 中的 `CPA_PLUGIN_IMAGE_REF`，再运行同一条命令。
 
 其他设置在 [`deploy/splunk-ao.yaml`](../deploy/splunk-ao.yaml)，每一项都有注释。改完后：
 

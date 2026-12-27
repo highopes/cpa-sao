@@ -41,6 +41,8 @@ cd /root/<BANK_WORKDIR> && bash deploy/imlab/40-verify.sh --chat
 
 应用没有对话记忆，每个问题独立处理。没有这两个请求头，网关无法知道哪些问题属于同一个聊天。
 
+> **应用切到 `direct`（自带 AO SDK）时**，要同时在 `deploy/splunk-ao.yaml` 中把它的 `coverage` 改为 `none` 或 `usage_only`，否则同一次对话会在 AO 中出现两份。两种方式的差异见 [sdk-vs-gateway.md](sdk-vs-gateway.md)。
+
 对应的应用环境变量是 `APP_MODEL_GATEWAY_HEADERS`，需要 galileo-demo 提交 `3a85c36` 或更新的镜像，默认关闭。CPA 不会把这些请求头转发给模型厂商。
 
 ## 换模型时要一起换 prompt

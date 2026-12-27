@@ -50,8 +50,11 @@ CPA_CLIENT_MODEL_CODEBUDDY="qwen3.7-flash"
 CPA_MANAGEMENT_KEY="ReplaceMe"
 
 # --- Splunk AO --------------------------------------------------------------------
-# The plugin, <repository>@sha256:<digest>. Empty: only CPA, without Splunk AO.
-CPA_PLUGIN_IMAGE_REF=""
+# off: plain CPA. observe: traces only. control: Agent Control can block as well.
+# Change it with deploy/scripts/30-switch-ao.sh.
+CPA_AO_MODE="off"
+# The plugin, <repository>@sha256:<digest>; printed by plugin/build-image.sh.
+CPA_PLUGIN_IMAGE_REF="docker.io/highope/cpa-splunk-ao-plugin@sha256:e5a431125009ea9044280d83491d661b24d52e4f8a20c9fff5502850513bb1af"
 # Organisation-level API key and the IDs of the Agent Streams, see docs/ao-setup.md. What is
 # observed and controlled is set in deploy/splunk-ao.yaml.
 CPA_AO_API_KEY=""
@@ -59,5 +62,3 @@ CPA_AO_PROJECT="cpa-gateway"
 CPA_AO_STREAM_ID_MULTI_AGENT_BANK=""
 CPA_AO_STREAM_ID_CODEBUDDY=""
 CPA_AO_STREAM_ID_UNKNOWN=""
-# false: observe only. true: ask Agent Control as well.
-CPA_AO_CONTROL="false"

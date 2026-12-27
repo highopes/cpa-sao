@@ -40,7 +40,7 @@ Luna 有输入长度上限。CodeBuddy 每次请求约 2.3 万 token，超过上
 
 ## 4. Controls
 
-`cpa.conf` 中 `CPA_AO_CONTROL="true"` 时，插件会在请求、工具调用和回答通过之前询问 Agent Control。没有绑定 Control 时全部放行。
+`30-switch-ao.sh control` 之后，插件会在请求、工具调用和回答通过之前询问 Agent Control。没有绑定 Control 时全部放行。
 
 演示用的四个 Control。先都设为 Observe，看过误报后再改为 Deny：
 

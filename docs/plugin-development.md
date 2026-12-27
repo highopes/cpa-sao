@@ -60,7 +60,7 @@ go build -buildmode=c-shared -o plugins/darwin/arm64/splunk-ao.dylib .
 bash plugin/build-image.sh --push
 ```
 
-脚本在容器里跑测试、编译，用 CPA 官方镜像加载一次，然后发布，最后输出 `CPA_PLUGIN_IMAGE_REF`。把它写入 `cpa.conf`，再按 [plugin-guide.md](plugin-guide.md) 第 3 节部署。
+脚本在容器里跑测试、编译，用 CPA 官方镜像加载一次，然后发布，最后输出 `CPA_PLUGIN_IMAGE_REF`。把它写入 `cpa.conf`，再按 [plugin-guide.md](plugin-guide.md) 第 3 节部署。正式发布时同时更新 `cpa.conf.example`。
 
 - 镜像只有 `.so` 和 busybox，由 init 容器复制给 CPA。
 - 编译环境用 Debian bookworm，与 CPA 镜像的 glibc 版本一致。

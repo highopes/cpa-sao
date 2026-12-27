@@ -52,6 +52,8 @@ bash deploy/scripts/40-verify.sh --compare-direct
 | `20-deploy.sh` | 安装或升级 Helm release |
 | `40-verify.sh` | 检查认证、模型列表、流式和非流式对话、工具调用、管理接口。`--compare-direct` 再把同样的请求直接发给上游，对比输入 token、思考、工具调用和结束原因。会调用模型 |
 
+到这一步是不带插件的 CPA。要接入 Splunk AO，再按 [ao-setup.md](ao-setup.md) 准备 Key 和 Agent Stream，然后运行 `30-switch-ao.sh`，见 [plugin-guide.md](plugin-guide.md) 第 3 节。
+
 最后一行应为 `ALL PASS`。日志在 `.work/logs/`，不进 Git。
 
 脚本会核对集群 UID，连错集群时不做任何修改就退出。
@@ -150,7 +152,7 @@ bash deploy/scripts/90-rollback.sh              # 上一个版本
 bash deploy/scripts/90-rollback.sh <revision>   # 指定版本
 ```
 
-回退只涉及镜像和 chart，`cpa.conf` 对应的 Secret 保持现状。
+回退只涉及镜像和 chart，`cpa.conf` 对应的 Secret 保持现状。要停用插件，用 `30-switch-ao.sh off`，不要用回退：回退到没有插件的版本后，配置里仍然声明了插件，两者不一致。
 
 ## 8. 卸载
 

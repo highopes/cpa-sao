@@ -375,7 +375,7 @@ func TestShippedSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := regexp.MustCompile(`\$\{SCOPE:[^}]+\}`).ReplaceAllString(string(raw), bankScope)
-	text = strings.ReplaceAll(text, "${CPA_AO_CONTROL}", "true")
+	text = strings.ReplaceAll(text, "${CONTROL}", "true")
 	cfg, err := parseConfig([]byte(regexp.MustCompile(`\$\{[^}]+\}`).ReplaceAllString(text, "value")))
 	if err != nil {
 		t.Fatal(err)

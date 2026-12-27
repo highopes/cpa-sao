@@ -62,9 +62,9 @@ def load(path: str) -> dict[str, str]:
         raise ConfError("CPA_HOST is the Ingress host for clients outside the cluster; do not reuse a Service name")
     if not re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}", conf["CPA_IMAGE_REF"]):
         raise ConfError("CPA_IMAGE_REF must be <repository>@sha256:<digest>; tags are not accepted")
-    if conf.get("CPA_PLUGIN_IMAGE_REF"):
-        if not re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}", conf["CPA_PLUGIN_IMAGE_REF"]):
-            raise ConfError("CPA_PLUGIN_IMAGE_REF must be <repository>@sha256:<digest>, or empty")
+    if ao_mode(conf) != "off":
+        if not re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}", conf.get("CPA_PLUGIN_IMAGE_REF", "")):
+            raise ConfError("CPA_PLUGIN_IMAGE_REF must be <repository>@sha256:<digest>")
         if not conf.get("CPA_AO_API_KEY"):
             raise ConfError("CPA_AO_API_KEY is empty")
         plugin_settings(conf)
@@ -123,6 +123,13 @@ def render_upstream(conf: dict[str, str], name: str) -> dict:
     return {"name": name, "base-url": source["base_url"], "keys": [{"api-key": source["api_key"]}], "models": models}
 
 
+def ao_mode(conf: dict[str, str]) -> str:
+    mode = conf.get("CPA_AO_MODE") or "off"
+    if mode not in ("off", "observe", "control"):
+        raise ConfError("CPA_AO_MODE must be off, observe or control")
+    return mode
+
+
 def caller_scope(key: str) -> str:
     """What CPA tells a plugin about the key of a client."""
     return hashlib.sha256(b"cli-proxy-api:caller-scope:v1\0" + key.encode()).hexdigest()
@@ -132,6 +139,8 @@ def plugin_settings(conf: dict[str, str]) -> str:
     """deploy/splunk-ao.yaml with the values of this environment."""
     def value(match: re.Match) -> str:
         kind, _, name = match[1].rpartition(":")
+        if name == "CONTROL":
+            return str(ao_mode(conf) == "control").lower()
         found = client_keys(conf).get(name, "") if kind == "SCOPE" else conf.get(name, "")
         if found in ("", "ReplaceMe"):
             raise ConfError(f"{PLUGIN_SETTINGS.name} needs {name}, which is not set")
@@ -195,7 +204,7 @@ def render(conf: dict[str, str]) -> dict:
 
 def render_text(conf: dict[str, str]) -> str:
     text = "".join(f"{key}: {json.dumps(value)}\n" for key, value in render(conf).items())
-    if not conf.get("CPA_PLUGIN_IMAGE_REF"):
+    if ao_mode(conf) == "off":
         return text + "plugins: {enabled: false}\n"
     settings = "".join(f"      {line}\n" for line in plugin_settings(conf).splitlines())
     return text + "plugins:\n  enabled: true\n  dir: plugins\n  configs:\n    splunk-ao:\n" + settings

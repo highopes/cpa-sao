@@ -36,6 +36,7 @@ load_settings() {
   source "$CONFIG_FILE"
   NS="$CPA_NAMESPACE"
   RELEASE="$CPA_NAMESPACE"
+  CPA_AO_MODE="${CPA_AO_MODE:-off}"
   assert_cluster
 }
 
@@ -72,10 +73,12 @@ write_plugin_secret() {
 }
 
 deploy_release() { # REPLICAS
+  local plugin=""
+  if [[ "$CPA_AO_MODE" != off ]]; then plugin="$CPA_PLUGIN_IMAGE_REF"; fi
   log "helm upgrade --install $RELEASE (replicas $1)"
   jq -n --argjson replicas "$1" --arg image "${CPA_IMAGE_REF%@*}" --arg digest "${CPA_IMAGE_REF#*@}" \
     --arg version "$(kc get secret "$RELEASE-config" -o jsonpath='{.metadata.resourceVersion}')" \
-    --arg class "$CPA_INGRESS_CLASS" --arg host "$CPA_HOST" --arg plugin "${CPA_PLUGIN_IMAGE_REF:-}" '
+    --arg class "$CPA_INGRESS_CLASS" --arg host "$CPA_HOST" --arg plugin "$plugin" '
     {replicaCount: $replicas, image: {repository: $image, digest: $digest}, configVersion: $version,
      plugin: (($plugin + "@") | split("@") | {repository: .[0], digest: .[1]}),
      ingress: {className: $class, host: $host}}' \

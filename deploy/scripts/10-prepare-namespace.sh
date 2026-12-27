@@ -28,7 +28,7 @@ current_cert > "$ROOT/.work/cpa-ca.crt"
 openssl x509 -in "$ROOT/.work/cpa-ca.crt" -noout -enddate -ext subjectAltName | sed 's/^/  /'
 
 write_config_secret
-if [[ -n "${CPA_PLUGIN_IMAGE_REF:-}" ]]; then write_plugin_secret; fi
+if [[ "$CPA_AO_MODE" != off ]]; then write_plugin_secret; fi
 kc get secret,configmap -o custom-columns=KIND:.kind,NAME:.metadata.name --no-headers \
   | grep -vE 'kube-root-ca.crt|sh\.helm\.release' | sed 's/^/  /'
 log "done; clients outside the cluster must trust .work/cpa-ca.crt (public certificate, no key)"

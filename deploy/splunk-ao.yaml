@@ -32,7 +32,7 @@ observe:
 
 # What Agent Control is asked before it happens.
 control:
-  enabled: ${CPA_AO_CONTROL}
+  enabled: ${CONTROL}       # CPA_AO_MODE is "control", see 30-switch-ao.sh
   fail_mode: open           # open: let pass when Agent Control gives no decision; closed: block
   timeout_ms: 2000
   deny_status: 200          # 200: the reason appears as the answer of the model; or 403
