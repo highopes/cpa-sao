@@ -1,0 +1,20 @@
+# Private settings and working files (this repository is public)
+.agent-context/
+.work/
+cpa.conf
+cpa.conf.*
+!cpa.conf.example
+.env
+.env.*
+!.env.example
+*.log
+
+# Build output
+/dist/
+*.so
+*.dylib
+/plugin/*.h
+__pycache__/
+*.pyc
+
+.DS_Store

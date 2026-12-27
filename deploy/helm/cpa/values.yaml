@@ -1,0 +1,45 @@
+# Generic defaults only. deploy/scripts/20-deploy.sh supplies the environment values
+# from cpa.conf. Credentials are never Helm values: the templates reference Secrets
+# created by deploy/scripts/10-prepare-namespace.sh by name.
+
+# Sessions live in the process, so run one replica at most.
+replicaCount: 1
+
+image:
+  repository: docker.io/eceasy/cli-proxy-api
+  # Required, sha256:<64 hex>. Tags are not accepted.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+# Secret with key config.yaml; default <release>-config.
+configSecretName: ""
+# Changes when the Secret changes, so that the Pod is replaced.
+configVersion: ""
+
+service:
+  port: 8317
+
+ingress:
+  className: nginx
+  host: ""
+  # Default <release>-tls.
+  tlsSecretName: ""
+  # Only these paths are reachable through the Ingress. The management API and the
+  # other CPA routes are not.
+  paths:
+    - /v1/models
+    - /v1/chat/completions
+    - /v1/responses
+    - /v1/messages
+  proxyTimeoutSeconds: 3600
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: "2"
+    memory: 1Gi
+
+# Must be longer than server.shutdown-timeout in the CPA configuration (20 s).
+terminationGracePeriodSeconds: 45

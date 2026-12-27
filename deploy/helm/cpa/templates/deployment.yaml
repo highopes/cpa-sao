@@ -1,0 +1,92 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "cpa.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "cpa.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "cpa.selector" . | nindent 8 }}
+      annotations:
+        cpa/config-version: {{ .Values.configVersion | quote }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # CPA writes to its configuration file, so it gets a private copy. The Secret
+        # stays the source of truth: changes made at run time are lost on restart.
+        - name: config
+          image: {{ include "cpa.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["sh", "-c", "umask 077 && cp /config/config.yaml /data/config.yaml && mkdir -p /data/auths"]
+          securityContext:
+            {{- include "cpa.containerSecurity" . | nindent 12 }}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: data
+              mountPath: /data
+      containers:
+        - name: cpa
+          image: {{ include "cpa.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # --local-model: use the embedded model catalog instead of downloading it.
+          command: ["/CLIProxyAPI/CLIProxyAPI", "--config", "/data/config.yaml", "--local-model"]
+          workingDir: /data
+          env:
+            - name: HOME
+              value: /data
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.port }}
+              protocol: TCP
+          securityContext:
+            {{- include "cpa.containerSecurity" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 2
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 2
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 20
+            timeoutSeconds: 5
+          terminationMessagePolicy: FallbackToLogsOnError
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          secret:
+            secretName: {{ default (printf "%s-config" .Release.Name) .Values.configSecretName }}
+        - name: data
+          emptyDir: {sizeLimit: 256Mi}
+        - name: tmp
+          emptyDir: {sizeLimit: 256Mi}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: cpa
+description: CLIProxyAPI as an internal AI gateway
+type: application
+version: 1.0.0
+appVersion: "8.1.38"

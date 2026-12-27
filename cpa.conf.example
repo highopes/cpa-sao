@@ -1,0 +1,40 @@
+# CPA (CLIProxyAPI) deployment settings. "deploy/scripts/00-init-config.sh" creates
+# cpa.conf from this file and generates the keys. cpa.conf is private (mode 0600) and
+# ignored by Git. Write plain literal values: the scripts do not evaluate them.
+
+# --- Cluster and entry ---------------------------------------------------------
+# kubectl get namespace kube-system -o jsonpath='{.metadata.uid}'
+# The scripts refuse to run when the current cluster has a different UID.
+CPA_CLUSTER_UID="ReplaceMe"
+# Namespace; also the Helm release and Service name.
+CPA_NAMESPACE="cpa"
+# Internal host name of the Ingress. Using the Service name gives every client the same
+# name. Never use a host below a domain that is forwarded from the Internet: such an
+# Ingress is public as soon as it exists.
+CPA_HOST="cpa.cpa.svc.cluster.local"
+CPA_INGRESS_CLASS="nginx"
+# Shared ingress-nginx controller Service (read only, for the NodePort).
+CPA_INGRESS_SERVICE="galileo/ingress-nginx-controller"
+
+# --- Image ---------------------------------------------------------------------
+# <repository>@sha256:<digest>; tags are not accepted. This is v8.1.38.
+CPA_IMAGE_REF="docker.io/eceasy/cli-proxy-api@sha256:0d70c7f81244a8a90e9a3925325f9cf26a3b420b76cecf3a65a9d52e80405057"
+
+# --- Upstream model provider (OpenAI-compatible) ---------------------------------
+CPA_UPSTREAM_NAME="bailian"
+CPA_UPSTREAM_BASE_URL="ReplaceMe"
+CPA_UPSTREAM_API_KEY="ReplaceMe"
+# Models offered to the clients, separated by spaces (same name as upstream).
+CPA_MODELS="qwen3.7-flash qwen-flash"
+
+# --- Clients -------------------------------------------------------------------
+# One key per application; never share a key between applications.
+# The key of client "my-app" is stored in CPA_CLIENT_KEY_MY_APP.
+CPA_CLIENTS="multi-agent-bank codebuddy"
+CPA_CLIENT_KEY_MULTI_AGENT_BANK="ReplaceMe"
+CPA_CLIENT_KEY_CODEBUDDY="ReplaceMe"
+
+# --- Management API ---------------------------------------------------------------
+# Only a bcrypt hash of this key reaches the cluster. The API answers to local
+# connections only: use kubectl port-forward.
+CPA_MANAGEMENT_KEY="ReplaceMe"
