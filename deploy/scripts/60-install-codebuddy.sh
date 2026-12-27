@@ -59,9 +59,10 @@ export NODE_EXTRA_CA_CERTS=$CONF/ca.crt CODEBUDDY_ENV_FILE=$CONF/shell-env.sh
 # Every scenario uses a model of the gateway; built-in models would need a CodeBuddy login.
 export CODEBUDDY_MODEL="\${CODEBUDDY_MODEL:-$MODEL}" CODEBUDDY_SMALL_FAST_MODEL=$MODEL
 export CODEBUDDY_BIG_SLOW_MODEL=$MODEL CODEBUDDY_CODE_SUBAGENT_MODEL=$MODEL
-# No telemetry, no automatic update, and no tool that publishes local files on the Internet.
+# No telemetry, automatic update or plugin marketplace, and no tool that publishes local
+# files on the Internet. With these settings CodeBuddy connects to the gateway only.
 export DISABLE_TELEMETRY=1 DISABLE_GALILEO=1 DISABLE_ERROR_REPORTING=1 DISABLE_AUTOUPDATER=1
-export CODEBUDDY_ARTIFACT_ENABLED=0
+export CODEBUDDY_SKIP_BUILTIN_MARKETPLACE=1 CODEBUDDY_ARTIFACT_ENABLED=0
 exec $NODE $PREFIX/node_modules/@tencent-ai/codebuddy-code/bin/codebuddy "\$@"
 WRAPPER
 chmod 755 "$COMMAND"
