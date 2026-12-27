@@ -46,13 +46,16 @@ echo "== $CONF (key and certificate)"
 install -d -m 700 "$CONF"
 install -m 600 "$CA" "$CONF/ca.crt"
 ( umask 077; printf 'CPA_API_KEY=%s\n' "$key" > "$CONF/key.env" ); unset key
+# CodeBuddy puts this in front of every shell command it runs. Without it, a plain "env"
+# would send the client key to the model and into its traces.
+echo 'unset CPA_API_KEY' > "$CONF/shell-env.sh"
 
 echo "== $COMMAND"
 cat > "$COMMAND" <<WRAPPER
 #!/usr/bin/env bash
 # CodeBuddy CLI connected to the CPA gateway (cpa-sao, 60-install-codebuddy.sh).
 set -a; . $CONF/key.env; set +a
-export NODE_EXTRA_CA_CERTS=$CONF/ca.crt
+export NODE_EXTRA_CA_CERTS=$CONF/ca.crt CODEBUDDY_ENV_FILE=$CONF/shell-env.sh
 # Every scenario uses a model of the gateway; built-in models would need a CodeBuddy login.
 export CODEBUDDY_MODEL="\${CODEBUDDY_MODEL:-$MODEL}" CODEBUDDY_SMALL_FAST_MODEL=$MODEL
 export CODEBUDDY_BIG_SLOW_MODEL=$MODEL CODEBUDDY_CODE_SUBAGENT_MODEL=$MODEL
