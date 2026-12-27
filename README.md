@@ -39,8 +39,8 @@ flowchart LR
 
 | 部分 | 状态 |
 | --- | --- |
-| CPA 部署（不带插件） | 进行中 |
-| multi-agent-bank 接入 | 未开始 |
+| CPA 部署（不带插件） | ✅ 已部署并验证 |
+| multi-agent-bank 接入 | 进行中 |
 | CodeBuddy 接入 | 未开始 |
 | `splunk-ao` 插件：观测 | 未开始 |
 | `splunk-ao` 插件：控制 | 未开始 |
@@ -49,7 +49,7 @@ flowchart LR
 
 | 文档 | 内容 |
 | --- | --- |
-| docs/install-cpa.md（编写中） | CPA 的安装、配置、升级、回退、更换 Key、卸载 |
+| [docs/install-cpa.md](docs/install-cpa.md) | CPA 的安装、配置、升级、回退、更换 Key、卸载 |
 
 ## Roadmap（以后待解决）
 
