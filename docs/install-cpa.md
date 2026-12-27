@@ -15,12 +15,12 @@
 | 访问者 | 地址 | 说明 |
 | --- | --- | --- |
 | 集群内应用 | `http://cpa.cpa.svc.cluster.local:8317/v1` | 直接访问 Service |
-| 集群外的内网主机 | `https://cpa.cpa.svc.cluster.local:31443/v1` | 经 ingress-nginx 的 NodePort，自签证书 |
+| 集群外的内网主机 | `https://cpa.imlab.internal:31443/v1` | 经 ingress-nginx 的 NodePort，自签证书 |
 | 管理员 | `kubectl port-forward` | 管理接口只接受本机连接 |
 
-两种客户端用同一个主机名，就是 Kubernetes 的 Service 名。集群外的主机解析不了它，所以在 `/etc/hosts` 中指向 `<NODE_IP>`。
+这是两个不同的入口，名字也分开：集群内用 Service 名；集群外的主机到不了 Service，用 Ingress 的内网主机名 `CPA_HOST`，在 `/etc/hosts` 中指向 `<NODE_IP>`。
 
-**主机名不能放在被公网通配转发的域名下**，否则 Ingress 一建立就能从公网访问。
+**`CPA_HOST` 不能放在被公网通配转发的域名下**，否则 Ingress 一建立就能从公网访问。
 
 安全边界：
 
@@ -58,7 +58,7 @@ bash deploy/scripts/40-verify.sh --compare-direct
 在公网上的机器执行，`<PUBLIC_HOST>` 是任一由公网入口转发到本集群的主机名：
 
 ```bash
-curl -sk -H 'Host: cpa.cpa.svc.cluster.local' https://<PUBLIC_HOST>/v1/models/public-check
+curl -sk -H 'Host: cpa.imlab.internal' https://<PUBLIC_HOST>/v1/models/public-check
 kubectl -n cpa logs deploy/cpa -c cpa --since=5m | grep public-check     # 在 <OPS_NODE> 上，应无输出
 ```
 
@@ -104,7 +104,7 @@ CPA 运行时会改写自己的配置文件，所以 Pod 用的是一份副本�
 | 上游 Key | 修改 `CPA_UPSTREAM_API_KEY`，按第 3 节部署 |
 | 某个应用的 Key | 把它的 `CPA_CLIENT_KEY_…` 改回 `ReplaceMe`，运行 `00-init-config.sh`，按第 3 节部署，再更新该应用。中间这段时间该应用会收到 401 |
 | 管理密钥 | 同上，变量为 `CPA_MANAGEMENT_KEY` |
-| 自签证书 | `kubectl -n cpa delete secret cpa-tls`，运行 `10-prepare-namespace.sh`，再把新的 `.work/cpa-ca.crt` 发给集群外的客户端 |
+| 自签证书 | `kubectl -n cpa delete secret cpa-tls`，运行 `10-prepare-namespace.sh`（修改 `CPA_HOST` 时会自动重签，不用先删除），再把新的 `.work/cpa-ca.crt` 发给集群外的客户端 |
 
 ## 6. 使用管理接口
 

@@ -48,9 +48,16 @@ def load(path: str) -> dict[str, str]:
     keys = list(client_keys(conf).values())
     if len(set(keys)) != len(keys):
         raise ConfError("two clients share one key; every application needs its own")
+    if conf["CPA_HOST"].endswith(".svc.cluster.local"):
+        raise ConfError("CPA_HOST is the Ingress host for clients outside the cluster; do not reuse a Service name")
     if not re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}", conf["CPA_IMAGE_REF"]):
         raise ConfError("CPA_IMAGE_REF must be <repository>@sha256:<digest>; tags are not accepted")
     return conf
+
+
+def service_url(conf: dict[str, str]) -> str:
+    """Base URL for applications inside the cluster (Service and release share the namespace name)."""
+    return f"http://{conf['CPA_NAMESPACE']}.{conf['CPA_NAMESPACE']}.svc.cluster.local:{PORT}/v1"
 
 
 def client_variable(name: str) -> str:

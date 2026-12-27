@@ -8,10 +8,10 @@
 CPA_CLUSTER_UID="ReplaceMe"
 # Namespace; also the Helm release and Service name.
 CPA_NAMESPACE="cpa"
-# Internal host name of the Ingress. Using the Service name gives every client the same
-# name. Never use a host below a domain that is forwarded from the Internet: such an
-# Ingress is public as soon as it exists.
-CPA_HOST="cpa.cpa.svc.cluster.local"
+# Internal host name of the Ingress, for clients outside the cluster. Applications inside
+# the cluster use the Service name instead. Never use a host below a domain that is
+# forwarded from the Internet: such an Ingress is public as soon as it exists.
+CPA_HOST="cpa.imlab.internal"
 CPA_INGRESS_CLASS="nginx"
 # Shared ingress-nginx controller Service (read only, for the NodePort).
 CPA_INGRESS_SERVICE="galileo/ingress-nginx-controller"

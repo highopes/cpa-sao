@@ -23,11 +23,11 @@ BANK_CONF="$BANK_DIR/kup.conf.imlab"
 load_settings
 
 bank_settings() { # status | gateway | upstream; prints no key
-  python3 - "$CONFIG_FILE" "$BANK_CONF" "$1" "$HEADERS" "$CPA_PORT" "$(dirname "$CONF_TOOL")" <<'PY'
+  python3 - "$CONFIG_FILE" "$BANK_CONF" "$1" "$HEADERS" "$(dirname "$CONF_TOOL")" <<'PY'
 import os, re, sys, tempfile
 from pathlib import Path
 
-cpa_path, bank_path, action, headers, port, tools = sys.argv[1:7]
+cpa_path, bank_path, action, headers, tools = sys.argv[1:6]
 sys.dont_write_bytecode = True
 sys.path.insert(0, tools)
 import cpa_conf
@@ -36,8 +36,7 @@ conf, bank = cpa_conf.load(cpa_path), Path(bank_path)
 lines = bank.read_text(encoding="utf-8").splitlines(keepends=True)
 URL, KEY, FLAG = "GALILEO_APP_MODEL_BASE_URL", "GALILEO_APP_MODEL_API_KEY", "IMLAB_MODEL_GATEWAY_HEADERS"
 routes = {
-    "gateway": (f"http://{conf['CPA_NAMESPACE']}.{conf['CPA_NAMESPACE']}.svc.cluster.local:{port}/v1",
-                conf[cpa_conf.client_variable("multi-agent-bank")]),
+    "gateway": (cpa_conf.service_url(conf), conf[cpa_conf.client_variable("multi-agent-bank")]),
     "upstream": (conf["CPA_UPSTREAM_BASE_URL"], conf["CPA_UPSTREAM_API_KEY"]),
 }
 

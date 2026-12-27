@@ -11,7 +11,8 @@ log "namespace $NS"
 kubectl create namespace "$NS" --dry-run=client -o yaml | apply_stdin
 kubectl label namespace "$NS" app.kubernetes.io/part-of=cpa-sao --overwrite >/dev/null
 
-if kc get secret "$RELEASE-tls" >/dev/null 2>&1; then
+current_cert() { kc get secret "$RELEASE-tls" -o jsonpath='{.data.tls\.crt}' 2>/dev/null | base64 -d; }
+if current_cert | openssl x509 -noout -checkhost "$CPA_HOST" 2>/dev/null | grep -q 'does match'; then
   log "TLS secret $RELEASE-tls (reused)"
 else
   log "TLS secret $RELEASE-tls: new self-signed certificate, 3 years"
@@ -20,10 +21,10 @@ else
   # The host name can be longer than the 64 characters allowed in a CN.
   openssl req -x509 -newkey rsa:2048 -nodes -days 1095 -subj "/CN=cpa-gateway" \
     -addext "subjectAltName=DNS:$CPA_HOST" -keyout "$tmp/tls.key" -out "$tmp/tls.crt" 2>/dev/null
-  kc create secret tls "$RELEASE-tls" --cert="$tmp/tls.crt" --key="$tmp/tls.key" >/dev/null
+  kc create secret tls "$RELEASE-tls" --cert="$tmp/tls.crt" --key="$tmp/tls.key" --dry-run=client -o yaml | apply_stdin
 fi
 mkdir -p "$ROOT/.work"
-kc get secret "$RELEASE-tls" -o jsonpath='{.data.tls\.crt}' | base64 -d > "$ROOT/.work/cpa-ca.crt"
+current_cert > "$ROOT/.work/cpa-ca.crt"
 openssl x509 -in "$ROOT/.work/cpa-ca.crt" -noout -enddate -ext subjectAltName | sed 's/^/  /'
 
 write_config_secret

@@ -115,7 +115,7 @@ def summary(r: dict) -> str:
 def check_gateway(conf: dict, args, report: Report) -> None:
     models = sorted(conf["CPA_MODELS"].split())
     keys = cpa_conf.client_keys(conf)
-    entries = {"service": Endpoint(f"http://{conf['CPA_HOST']}/v1", address=args.service)}
+    entries = {"service": Endpoint(cpa_conf.service_url(conf), address=args.service)}
     if args.ingress:
         entries["ingress"] = Endpoint(f"https://{conf['CPA_HOST']}/v1", address=args.ingress, ca=args.ca)
     for name, entry in entries.items():
@@ -154,7 +154,7 @@ def check_gateway(conf: dict, args, report: Report) -> None:
 def compare_direct(conf: dict, args, report: Report) -> None:
     key = next(iter(cpa_conf.client_keys(conf).values()))
     direct = Endpoint(conf["CPA_UPSTREAM_BASE_URL"], conf["CPA_UPSTREAM_API_KEY"])
-    gateway = Endpoint(f"http://{conf['CPA_HOST']}/v1", key, args.service)
+    gateway = Endpoint(cpa_conf.service_url(conf), key, args.service)
     for model in conf["CPA_MODELS"].split():
         for stream in (False, True):
             for messages, tools in ((CHAT, False), (TOOL_CHAT, True)):
