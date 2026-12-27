@@ -205,7 +205,8 @@ func denyBody(format, model, text string, stream bool) (body []byte, contentType
 
 type editChoice func(choice, message map[string]any)
 
-// editChoices rewrites single choices of a response and leaves everything else as it came.
+// editChoices rewrites single choices of a response, by position, and leaves everything else as
+// it came.
 func editChoices(body []byte, part string, edits map[int]editChoice) []byte {
 	var whole map[string]any
 	decoder := json.NewDecoder(bytes.NewReader(body))
@@ -216,11 +217,6 @@ func editChoices(body []byte, part string, edits map[int]editChoice) []byte {
 	choices, _ := whole["choices"].([]any)
 	for i, item := range choices {
 		choice, _ := item.(map[string]any)
-		if number, ok := choice["index"].(json.Number); ok {
-			if index, err := number.Int64(); err == nil {
-				i = int(index)
-			}
-		}
 		if edit := edits[i]; edit != nil && choice != nil {
 			message, ok := choice[part].(map[string]any)
 			if !ok {

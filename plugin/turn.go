@@ -17,15 +17,17 @@ import (
 
 const (
 	notCaptured = "[not captured]"
+	tooLarge    = "[omitted: this trace is too large]"
 	settle      = 2 * time.Second  // after the final answer, for late usage records
 	retryWait   = 15 * time.Second // after a failure, for the retry of the client
 	straggler   = time.Minute      // the root agent has answered, another agent has not
 	idle        = 10 * time.Minute // nothing happens, e.g. the client is gone
 	stuck       = time.Hour        // a model call without any sign of life
 	spanBudget  = 256 << 10        // bytes of messages in one model call
-	turnBudget  = 16 << 20         // bytes of messages in one turn
-	totalBudget = 256 << 20        // bytes of messages in all open turns
+	turnBudget  = 16 << 20         // bytes of content in one turn
+	totalBudget = 256 << 20        // bytes of content in all open turns
 	maxTurns    = 2000
+	maxSpans    = 5000 // then the turn goes on in another trace
 )
 
 // turn is everything that happens between one user message and its final answer: one trace.
@@ -43,6 +45,7 @@ type turn struct {
 	sampled          bool
 	closed           bool // exported; late events are ignored
 	open, bytes      int
+	total            *int // bytes of all open turns
 	last             time.Time
 	tags             []string
 }
@@ -154,7 +157,6 @@ func (g *gateway) attach(r *request, chat *chatRequest, id identity, retried boo
 			}
 		}
 	}
-	input := []any{textMessage("user", c.capture(c.Observe.Capture.UserInput, r.question))}
 	key := first(id.agent, fingerprint(chat))
 	if t == nil {
 		// Whoever starts a turn is its root, whatever parent it claims: the headers come from
@@ -167,7 +169,7 @@ func (g *gateway) attach(r *request, chat *chatRequest, id identity, retried boo
 		}
 		t.root = t.newAgent(key, first(id.name, c.DefaultAgent), nil, now)
 		t.root.guessed = id.name == ""
-		t.root.span.attributes["gen_ai.input.messages"] = input
+		t.root.span.attributes["gen_ai.input.messages"] = []any{textMessage("user", t.capture(c.Observe.Capture.UserInput, r.question))}
 		g.firsts[r.firstKey] = r
 	}
 	a := t.find(key)
@@ -186,12 +188,12 @@ func (g *gateway) attach(r *request, chat *chatRequest, id identity, retried boo
 		}
 		a = t.newAgent(key, first(name, "sub-agent"), parent, now)
 		a.guessed = id.name == ""
-		a.span.attributes["gen_ai.input.messages"] = input
+		a.span.attributes["gen_ai.input.messages"] = []any{textMessage("user", t.capture(c.Observe.Capture.UserInput, r.question))}
 	}
 	a.done, a.failed = false, false
 	for _, m := range current {
 		if call := g.calls[r.space+m.ToolCallID]; m.Role == "tool" && call != nil && call.span.end.IsZero() {
-			call.finish(now, c.capture(c.Observe.Capture.ToolResults, contentText(m.Content)))
+			call.finish(now, t.capture(c.Observe.Capture.ToolResults, contentText(m.Content)))
 		}
 	}
 	r.turn, r.agent = t, a
@@ -240,7 +242,7 @@ func (g *gateway) newTurn(r *request, session string, now time.Time) *turn {
 	id := make([]byte, 16)
 	_, _ = rand.Read(id)
 	id[6], id[8] = id[6]&0x0f|0x40, id[8]&0x3f|0x80 // AO rewrites trace IDs that are not a UUIDv4
-	t := &turn{id: hex.EncodeToString(id), scope: r.scope, client: r.client, last: now,
+	t := &turn{id: hex.EncodeToString(id), scope: r.scope, client: r.client, last: now, total: &g.bytes,
 		sampled: r.client.Observe.Enabled && mathrand.Float64() < r.client.Observe.SampleRate}
 	t.session = first(session, "cpa-"+t.id) // equal IDs would make AO lose the trace without an error
 	g.turns[t] = true
@@ -250,12 +252,15 @@ func (g *gateway) newTurn(r *request, session string, now time.Time) *turn {
 // forget removes a turn from all indexes. The caller holds g.mu.
 func (g *gateway) forget(t *turn) {
 	t.closed = true
+	g.bytes -= t.bytes
 	delete(g.turns, t)
 	if g.turnKeys[t.key] == t {
 		delete(g.turnKeys, t.key)
 	}
 	for _, r := range t.requests {
-		delete(g.requests, r.id)
+		if r.finished { // otherwise its answer still has to be checked
+			delete(g.requests, r.id)
+		}
 		if g.byTrace[r.traceID] == r {
 			delete(g.byTrace, r.traceID)
 		}
@@ -275,6 +280,8 @@ func (t *turn) ended(now time.Time) bool {
 	switch {
 	case t.open > 0:
 		return quiet > stuck
+	case len(t.spans) > maxSpans:
+		return true
 	case t.root.failed:
 		return quiet > retryWait
 	case !t.root.done:
@@ -326,7 +333,7 @@ func (t *turn) newAgent(key, name string, parent *agentRun, now time.Time) *agen
 // newCall records a tool call that the client is about to execute.
 func (g *gateway) newCall(r *request, wire *chatCall, now time.Time) {
 	c, name := r.client, wire.Function.Name
-	arguments := jsonOrText(c.capture(c.Observe.Capture.ToolArguments, string(wire.Function.Arguments)))
+	arguments := jsonOrText(r.turn.capture(c.Observe.Capture.ToolArguments, string(wire.Function.Arguments)))
 	call := &toolCall{name: name, turn: r.turn, agent: r.agent, span: r.turn.newSpan(r.agent.span, "execute_tool", name, now)}
 	call.span.attributes["gen_ai.tool.name"] = name
 	call.span.attributes["gen_ai.tool.call.id"] = wire.ID
@@ -363,18 +370,30 @@ func queryText(arguments any) string {
 
 // --- content ---------------------------------------------------------------------------
 
-// capture prepares content for AO: switched off, redacted or shortened.
-func (c *client) capture(enabled bool, text string) string {
-	if !enabled || c.Coverage != coverFull {
-		if text == "" {
-			return ""
-		}
+// capture prepares content for AO: switched off, redacted or shortened. The caller holds g.mu.
+func (t *turn) capture(enabled bool, text string) string {
+	switch {
+	case text == "":
+		return ""
+	case !enabled || t.client.Coverage != coverFull:
 		return notCaptured
+	case t.full():
+		return tooLarge
 	}
-	for _, pattern := range c.redact {
+	for _, pattern := range t.client.redact {
 		text = pattern.ReplaceAllString(text, "[REDACTED]")
 	}
-	return shorten(text, c.Observe.MaxFieldBytes)
+	text = shorten(text, t.client.Observe.MaxFieldBytes)
+	t.count(len(text))
+	return text
+}
+
+// full tells whether no more content may be kept in memory. The caller holds g.mu.
+func (t *turn) full() bool { return t.bytes > turnBudget || *t.total > totalBudget }
+
+func (t *turn) count(bytes int) {
+	t.bytes += bytes
+	*t.total += bytes
 }
 
 func shorten(text string, limit int) string {
@@ -399,22 +418,22 @@ func textMessage(role, text string) map[string]any {
 	return map[string]any{"role": role, "parts": []any{map[string]any{"type": "text", "content": text}}}
 }
 
-func (c *client) message(m *chatMessage) map[string]any {
-	on, text := c.Observe.Capture, contentText(m.Content)
+func (t *turn) message(m *chatMessage) map[string]any {
+	on, text := t.client.Observe.Capture, contentText(m.Content)
 	parts := []any{}
 	switch m.Role {
 	case "tool":
-		parts = append(parts, map[string]any{"type": "tool_call_response", "id": m.ToolCallID, "response": c.capture(on.ToolResults, text)})
+		parts = append(parts, map[string]any{"type": "tool_call_response", "id": m.ToolCallID, "response": t.capture(on.ToolResults, text)})
 		text = ""
 	case "assistant":
-		text = c.capture(on.ModelOutput, text)
+		text = t.capture(on.ModelOutput, text)
 	case "user":
-		text = c.capture(on.UserInput, text)
+		text = t.capture(on.UserInput, text)
 	default:
-		text = c.capture(on.SystemPrompt, text)
+		text = t.capture(on.SystemPrompt, text)
 	}
 	if m.ReasoningContent != "" && on.Reasoning {
-		parts = append(parts, map[string]any{"type": "reasoning", "content": c.capture(true, m.ReasoningContent)})
+		parts = append(parts, map[string]any{"type": "reasoning", "content": t.capture(true, m.ReasoningContent)})
 	}
 	if text != "" {
 		parts = append(parts, map[string]any{"type": "text", "content": text})
@@ -422,28 +441,16 @@ func (c *client) message(m *chatMessage) map[string]any {
 	for i := range m.ToolCalls {
 		call := &m.ToolCalls[i]
 		parts = append(parts, map[string]any{"type": "tool_call", "id": call.ID, "name": call.Function.Name,
-			"arguments": jsonOrText(c.capture(on.ToolArguments, string(call.Function.Arguments)))})
+			"arguments": jsonOrText(t.capture(on.ToolArguments, string(call.Function.Arguments)))})
 	}
 	return map[string]any{"role": m.Role, "parts": parts}
 }
 
-// budget is how much of the messages the next model call of a turn may keep in memory. The
-// caller holds g.mu.
-func (g *gateway) budget(t *turn) int {
-	total := 0
-	for open := range g.turns {
-		total += open.bytes
-	}
-	if t.bytes > turnBudget || total > totalBudget {
-		return 8 << 10
-	}
-	return spanBudget
-}
-
 // messages keeps the system prompt and the newest messages that fit into the budget.
-func (t *turn) messages(in []chatMessage, budget int) []any {
+func (t *turn) messages(in []chatMessage) []any {
+	const overhead = 100
 	var out []any
-	omitted := 0
+	omitted, budget := 0, spanBudget
 	note := func() {
 		if omitted > 0 {
 			out = append(out, textMessage("system", fmt.Sprintf("[%d messages omitted]", omitted)))
@@ -451,7 +458,7 @@ func (t *turn) messages(in []chatMessage, budget int) []any {
 		}
 	}
 	for i := range slices.Backward(in) {
-		size := len(in[i].Content)
+		size := overhead + len(in[i].Content)
 		for _, call := range in[i].ToolCalls {
 			size += len(call.Function.Arguments)
 		}
@@ -462,22 +469,22 @@ func (t *turn) messages(in []chatMessage, budget int) []any {
 		}
 		note()
 		budget -= size
-		t.bytes += size
-		out = append(out, t.client.message(&in[i]))
+		t.count(overhead)
+		out = append(out, t.message(&in[i]))
 	}
 	note()
 	slices.Reverse(out)
 	return out
 }
 
-func (c *client) toolDefinitions(tools []chatTool) []any {
+func (t *turn) toolDefinitions(tools []chatTool) []any {
 	var out []any
 	for i := range tools {
 		tool := map[string]any{"type": "function", "name": first(tools[i].Function.Name, tools[i].Name, tools[i].Type)}
-		if c.Observe.Capture.ToolDefinitions {
-			tool["description"] = c.capture(true, tools[i].Function.Description)
+		if t.client.Observe.Capture.ToolDefinitions {
+			tool["description"] = t.capture(true, tools[i].Function.Description)
 			if len(tools[i].Function.Parameters) > 0 {
-				tool["parameters"] = jsonOrText(c.capture(true, string(tools[i].Function.Parameters)))
+				tool["parameters"] = jsonOrText(t.capture(true, string(tools[i].Function.Parameters)))
 			}
 		}
 		out = append(out, tool)
@@ -504,10 +511,12 @@ func (t *turn) encode() ([]byte, int) {
 	if len(t.tags) > 0 {
 		root.attributes["splunk_ao.tags"] = t.tags
 	}
-	end := t.last
+	var end time.Time // of the last event; t.last can be later
 	for _, s := range t.spans {
-		if s.end.After(end) {
-			end = s.end
+		for _, at := range []time.Time{s.start, s.end} {
+			if at.After(end) {
+				end = at
+			}
 		}
 	}
 	root.end = end

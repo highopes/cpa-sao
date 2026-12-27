@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -43,6 +44,7 @@ type fakeAO struct {
 	decide      func(step map[string]any) (status int, reply map[string]any)
 	ingest      func(attempt int) int
 	attempts    int
+	busy, most  atomic.Int32 // requests at the same time
 }
 
 type fakeTrace struct {
@@ -59,6 +61,8 @@ type fakeSpan struct {
 }
 
 func (f *fakeAO) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.most.Store(max(f.most.Load(), f.busy.Add(1)))
+	defer f.busy.Add(-1)
 	body, _ := io.ReadAll(r.Body)
 	f.mu.Lock()
 	defer f.mu.Unlock()

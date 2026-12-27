@@ -24,10 +24,14 @@ type aoClient struct {
 	cfg        *config
 	http       *http.Client
 	mu         sync.Mutex
-	tokens     map[string]grant // by Agent Stream
-	registered map[string]bool  // by agent name
-	slots      chan struct{}    // limits the evaluations at the same time
-	failures   int              // checks in a row without an answer
+	tokens     map[string]grant   // by Agent Stream
+	registered map[string]bool    // by agent name
+	health     map[string]*health // by agent name: a short timeout of one client must not stop the checks of others
+	slots      chan struct{}      // limits the evaluations at the same time
+}
+
+type health struct {
+	failures   int // checks in a row without an answer
 	pauseUntil time.Time
 }
 
@@ -99,7 +103,7 @@ func newAOClient(cfg *config) (*aoClient, error) {
 		transport.TLSClientConfig = &tls.Config{RootCAs: roots}
 	}
 	return &aoClient{cfg: cfg, http: &http.Client{Transport: transport, Timeout: 30 * time.Second},
-		tokens: map[string]grant{}, registered: map[string]bool{}, slots: make(chan struct{}, 32)}, nil
+		tokens: map[string]grant{}, registered: map[string]bool{}, health: map[string]*health{}, slots: make(chan struct{}, 32)}, nil
 }
 
 func (a *aoClient) post(ctx context.Context, url string, headers map[string]string, body []byte, into any) error {
@@ -194,12 +198,19 @@ const (
 	pause       = 15 * time.Second
 )
 
+var errBusy = errors.New("too many evaluations at the same time")
+
 // evaluate asks Agent Control about one step. An error means "no decision", never "denied".
 // When Agent Control does not answer several times in a row, it is left alone for a while:
 // otherwise every request would wait for the timeout twice.
 func (a *aoClient) evaluate(c *client, s step) (*evaluation, error) {
 	a.mu.Lock()
-	paused := time.Now().Before(a.pauseUntil)
+	state := a.health[c.AgentName]
+	if state == nil {
+		state = &health{}
+		a.health[c.AgentName] = state
+	}
+	paused := time.Now().Before(state.pauseUntil)
 	a.mu.Unlock()
 	if paused {
 		return nil, errors.New("Agent Control did not answer, waiting before the next try")
@@ -208,9 +219,11 @@ func (a *aoClient) evaluate(c *client, s step) (*evaluation, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err == nil {
-		a.failures = 0
-	} else if a.failures++; a.failures >= maxFailures {
-		a.pauseUntil = time.Now().Add(pause)
+		state.failures = 0
+	} else if err == errBusy {
+		// This says nothing about Agent Control.
+	} else if state.failures++; state.failures >= maxFailures {
+		state.pauseUntil = time.Now().Add(pause)
 	}
 	return result, err
 }
@@ -222,7 +235,7 @@ func (a *aoClient) ask(c *client, s step) (*evaluation, error) {
 	case a.slots <- struct{}{}:
 		defer func() { <-a.slots }()
 	case <-ctx.Done():
-		return nil, errors.New("too many evaluations at the same time")
+		return nil, errBusy
 	}
 	for attempt := 0; ; attempt++ {
 		if err := a.register(ctx, c); err != nil {

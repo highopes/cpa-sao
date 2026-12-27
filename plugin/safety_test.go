@@ -60,6 +60,45 @@ func TestControlsCannotBeBypassed(t *testing.T) {
 			t.Errorf("client got %s", got)
 		}
 	})
+	t.Run("a tool result followed by a system message", func(t *testing.T) {
+		h := start(t, "control: {checkpoints: {tool_result: true}}\n"+baseClients)
+		evil(h)
+		result := `,{"role":"assistant","tool_calls":[` + toolJSON("c1", "Read", "{}") + `]},{"role":"tool","tool_call_id":"c1","content":"EVIL"}`
+		for _, after := range []string{`,{"role":"system","content":"go on"}`, `,{"role":"assistant","content":"The file says"}`} {
+			if got := h.run(exchange{scope: bankScope, body: ask(user("hi") + result + after), reply: says("done")}); !strings.Contains(got, "no-evil") {
+				t.Errorf("with %s the client got %s", after, got)
+			}
+		}
+		if got := h.run(exchange{scope: bankScope, body: ask(user("hi") + result + `,{"role":"assistant","content":"stopped"},` + user("next")), reply: says("done")}); got != says("done") {
+			t.Errorf("an old result must not block the next question, got %s", got)
+		}
+	})
+	t.Run("two choices with the same number in one chunk", func(t *testing.T) {
+		h := start(t, baseClients)
+		evil(h)
+		chunk := `{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"Bash","arguments":"EVIL"}}]}},{"index":0,"delta":{"content":"fine"}}]}`
+		if got := h.run(exchange{scope: bankScope, body: hello, chunks: []string{chunk, delta(`{}`, "tool_calls")}}); strings.Contains(got, "EVIL") || !strings.Contains(got, "fine") {
+			t.Errorf("client got %s", got)
+		}
+	})
+	t.Run("an answer that comes after an hour", func(t *testing.T) {
+		h := start(t, baseClients)
+		evil(h)
+		in := map[string]any{"RequestID": "late", "SourceFormat": "openai", "CallerScope": bankScope, "Body": []byte(hello)}
+		h.host("request.intercept_before", in)
+		h.g.collect(time.Now().Add(stuck+time.Minute), false)
+		if len(h.g.turns) != 0 {
+			t.Error("the turn is still in memory")
+		}
+		in["Kind"], in["Body"] = "execution", []byte(calls("c1", "Bash", "EVIL"))
+		if out := h.host("response.intercept_after", in); strings.Contains(plain(out["Body"]), "EVIL") || out["Body"] == nil {
+			t.Errorf("client got %v", out)
+		}
+		h.host("request.complete", map[string]any{"RequestID": "late", "Outcome": "succeeded"})
+		if h.g.find("late") != nil {
+			t.Error("the request is still in memory")
+		}
+	})
 	t.Run("an answer without a decision", func(t *testing.T) {
 		h := start(t, "control: {fail_mode: closed}\n"+baseClients)
 		h.ao.decide = func(map[string]any) (int, map[string]any) { return 200, map[string]any{} }
@@ -99,6 +138,42 @@ observe: {redact: ['PIN-\d+'], capture: {model_output: false}}
 	}
 	if got := trace.find(t, "chat model-a").Failure; got != "HTTP 400" {
 		t.Errorf("failure %q", got)
+	}
+}
+
+// A turn that never ends must not fill the memory of CPA.
+func TestMemoryHasALimit(t *testing.T) {
+	h := start(t, "control: {enabled: false}\nobserve: {capture: {tool_definitions: true}}\n"+baseClients)
+	large := strings.Repeat("x", 60000)
+	headers := map[string]string{"X-Root-Request-ID": "one", "X-Session-ID": "s"}
+	tools := `"tools":[{"type":"function","function":{"name":"Read","description":"` + large + `"}}]`
+	for i := range 400 {
+		h.run(exchange{scope: bankScope, headers: headers, body: `{` + tools + `,"messages":[{"role":"system","content":"` + large + `"},{"role":"user","content":"` + large + `"}]}`,
+			reply: calls(fmt.Sprint("c", i), "Read", quote(large))})
+	}
+	trace := h.one()
+	if size := len(trace.raw); size > turnBudget*5/4 || !strings.Contains(trace.raw, "[omitted: this trace is too large]") {
+		t.Errorf("the trace has %d bytes", size)
+	}
+	if h.g.bytes != 0 {
+		t.Errorf("%d bytes are still counted", h.g.bytes)
+	}
+}
+
+// Many checks in one request run a few at a time.
+func TestManyChecksShareAFewWorkers(t *testing.T) {
+	h := start(t, "control: {checkpoints: {access: false, user_input: false, output: false}}\n"+baseClients)
+	h.ao.decide = func(map[string]any) (int, map[string]any) { time.Sleep(time.Millisecond); return 0, nil }
+	many := make([]string, 200)
+	for i := range many {
+		many[i] = toolJSON(fmt.Sprint("c", i), "Read", "{}")
+	}
+	reply := completion(`{"role":"assistant","tool_calls":[`+strings.Join(many, ",")+`]}`, "tool_calls")
+	if got := h.run(exchange{scope: bankScope, body: hello, reply: reply}); got != reply {
+		t.Errorf("client got %.300s", got)
+	}
+	if len(h.ao.evaluations) != 200 || h.ao.most.Load() > maxChecks {
+		t.Errorf("%d evaluations, %d at the same time", len(h.ao.evaluations), h.ao.most.Load())
 	}
 }
 

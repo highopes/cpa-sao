@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -238,6 +239,21 @@ func TestTurnBoundaries(t *testing.T) {
 		h.run(exchange{scope: bankScope, body: question, outcome: "canceled", chunks: []string{delta(`{"content":"half an ans"}`, "")}})
 		if chat := h.one().spans[1]; !strings.Contains(chat.Attributes["gen_ai.output.messages"].(string), "half an ans") {
 			t.Errorf("chat %v", chat.Attributes)
+		}
+	})
+	t.Run("a late notice of the cancellation does not make the call longer", func(t *testing.T) {
+		h := start(t, baseClients)
+		in := map[string]any{"RequestID": "r", "SourceFormat": "openai", "CallerScope": bankScope, "Stream": true, "Body": []byte(question)}
+		h.host("request.intercept_before", in)
+		in["Body"] = []byte(delta(`{"content":"half"}`, ""))
+		h.host("response.intercept_stream_chunk", in)
+		ended := time.Now()
+		time.Sleep(50 * time.Millisecond)
+		h.host("request.complete", map[string]any{"RequestID": "r", "Outcome": "canceled", "CompletedAt": ended})
+		for _, s := range h.one().spans {
+			if s.End != strconv.FormatInt(ended.UnixNano(), 10) {
+				t.Errorf("%s ends at %s", s.Name, s.End)
+			}
 		}
 	})
 	t.Run("work that goes on after the export is marked", func(t *testing.T) {

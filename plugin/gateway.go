@@ -38,6 +38,7 @@ type gateway struct {
 	firsts   map[string]*request  // by the body of the first request of a turn, to recognise retries
 	requests map[string]*request  // by CPA request ID
 	byTrace  map[string]*request  // by CPA trace ID; usage records carry no other common ID
+	bytes    int                  // of content in all open turns
 	batches  []*batch
 	retryAt  time.Time // AO is not available before
 	stop     context.CancelFunc
@@ -60,6 +61,7 @@ type batch struct {
 }
 
 const (
+	maxChecks   = 16 // evaluations at the same time in one request
 	maxBatches  = 200
 	maxWaiting  = 64 << 20 // bytes of traces waiting for AO
 	maxAttempts = 6
@@ -278,8 +280,8 @@ func (g *gateway) beforeRequest(raw []byte) (any, error) {
 		s.Input = r.question
 		steps = append(steps, s)
 	}
-	for _, m := range slices.Backward(chat.Messages) { // the tool results that are new in this request
-		if !points.ToolResult || m.Role != "tool" && m.Role != "user" {
+	for i, m := range slices.Backward(chat.Messages) { // the tool results since the last answer of the model
+		if !points.ToolResult || m.Role == "assistant" && i < len(chat.Messages)-1 { // the last message can be the start of the next answer
 			break
 		}
 		if m.Role == "tool" {
@@ -320,13 +322,16 @@ func (g *gateway) describe(r *request, chat *chatRequest, purpose, userAgent str
 	if c.Coverage != coverFull || r.span.dropped {
 		return
 	}
-	if r.format == "openai" {
-		set["gen_ai.input.messages"] = r.turn.messages(chat.Messages, g.budget(r.turn))
-	} else {
+	if r.format != "openai" {
 		set["gen_ai.input.messages"] = []any{textMessage("user", "["+r.format+" request, content not parsed]")}
+	} else if r.turn.full() {
+		set["gen_ai.input.messages"] = []any{textMessage("system", tooLarge)}
+		return
+	} else {
+		set["gen_ai.input.messages"] = r.turn.messages(chat.Messages)
 	}
 	if len(chat.Tools) > 0 {
-		set["gen_ai.tool.definitions"] = c.toolDefinitions(chat.Tools)
+		set["gen_ai.tool.definitions"] = r.turn.toolDefinitions(chat.Tools)
 	}
 }
 
@@ -338,7 +343,7 @@ type outcome struct {
 	start, end time.Time
 }
 
-// check evaluates steps at the same time. It returns the text to answer with when one of them
+// check evaluates steps, several at the same time. It returns the text to answer with when one of them
 // is denied, and whether a decision is missing.
 func (g *gateway) check(r *request, steps []step) (blocked string, failed bool) {
 	if len(steps) == 0 {
@@ -346,12 +351,15 @@ func (g *gateway) check(r *request, steps []step) (blocked string, failed bool) 
 	}
 	outcomes := make([]outcome, len(steps))
 	var wait sync.WaitGroup
-	for i := range steps {
+	var next atomic.Int64
+	for range min(len(steps), maxChecks) {
 		wait.Go(func() {
-			o := &outcomes[i]
-			o.start, o.err = time.Now(), errors.New("the check crashed")
-			guard("control check", func() { o.result, o.err = r.ao.evaluate(r.client, steps[i]) })
-			o.end = time.Now()
+			for i := next.Add(1) - 1; i < int64(len(steps)); i = next.Add(1) - 1 {
+				o := &outcomes[i]
+				o.start, o.err = time.Now(), errors.New("the check crashed")
+				guard("control check", func() { o.result, o.err = r.ao.evaluate(r.client, steps[i]) })
+				o.end = time.Now()
+			}
 		})
 	}
 	wait.Wait()
@@ -422,7 +430,7 @@ func (g *gateway) recordCheck(r *request, s step, o outcome, blocked bool) {
 	if !isText {
 		text = string(encodeJSON(input))
 	}
-	add := func(name, action string, match *controlResult) {
+	add := func(name, action string, match *controlResult) map[string]any {
 		span := t.newSpan(r.agent.span, "control", "", o.start)
 		span.name, span.end = name, o.end
 		set := span.attributes
@@ -430,31 +438,31 @@ func (g *gateway) recordCheck(r *request, s step, o outcome, blocked bool) {
 		set["agent_control.check_stage"], set["agent_control.applies_to"] = s.stage, s.Type+"_call"
 		set["agent_control.action"], set["agent_control.matched"] = action, match != nil && match.Result.Matched
 		set["cpa.guardrail.checkpoint"], set["cpa.guardrail.action"] = s.Name, "allow"
-		set["cpa.guardrail.input"] = c.capture(capture, text)
+		set["cpa.guardrail.input"] = t.capture(capture, text)
 		if match == nil {
-			return
+			return set
 		}
 		set["agent_control.control_id"] = match.ControlID
 		if match.Result.Confidence != nil {
 			set["agent_control.confidence"] = *match.Result.Confidence
 		}
 		if match.Result.Error != "" {
-			set["agent_control.error_message"] = shorten(match.Result.Error, 500)
+			set["agent_control.error_message"] = t.capture(capture, shorten(match.Result.Error, 500)) // it can quote the input
 			set["cpa.guardrail.action"] = "error"
 		} else if match.Result.Matched {
 			set["cpa.guardrail.action"] = action
-			set["cpa.guardrail.reason"] = c.capture(capture, match.Result.Message)
+			set["cpa.guardrail.reason"] = t.capture(capture, match.Result.Message)
 			if blocks(match) {
-				span.attributes["splunk_ao.tags"] = []string{"blocked"}
+				set["splunk_ao.tags"] = []string{"blocked"}
 			} else {
 				t.tag("flagged")
 			}
 		}
+		return set
 	}
 	if o.err != nil {
 		logf("check %s for client %s failed: %v", s.Name, c.Name, o.err)
-		add("agent-control-unavailable", "observe", nil)
-		set := t.spans[len(t.spans)-1].attributes
+		set := add("agent-control-unavailable", "observe", nil)
 		set["agent_control.error_message"], set["cpa.guardrail.action"] = shorten(o.err.Error(), 500), "error"
 	} else {
 		for _, group := range [][]controlResult{o.result.Matches, o.result.Errors, o.result.NonMatches} {
@@ -505,7 +513,7 @@ func (g *gateway) onResponse(raw []byte) (any, error) {
 		choice := &answer{finish: reply.Choices[i].FinishReason}
 		choice.add(&reply.Choices[i].Message)
 		if blocked := g.conclude(r, choice, reply.Model); blocked != "" {
-			edits[choiceIndex(reply.Choices[i].Index, i)] = replaceWith(blocked)
+			edits[i] = replaceWith(blocked)
 		}
 	}
 	if len(edits) == 0 {
@@ -521,7 +529,11 @@ func (g *gateway) onChunk(raw []byte) (any, error) {
 	if r == nil || err != nil || in.ChunkIndex < 0 || len(in.Body) == 0 {
 		return nil, err
 	}
-	g.locked(func() { r.turn.last = time.Now() })
+	g.locked(func() {
+		if !r.turn.closed {
+			r.turn.last = time.Now()
+		}
+	})
 	var chunk chatResponse
 	if !r.readsContent() || json.Unmarshal(in.Body, &chunk) != nil && len(chunk.Choices) == 0 || len(chunk.Choices) == 0 {
 		return nil, nil
@@ -558,25 +570,25 @@ func (g *gateway) onChunk(raw []byte) (any, error) {
 		switch {
 		case a.finish != "": // it was checked as complete: nothing may follow but e.g. the usage
 			if a.blocked || r.client.checks() && (hasText || hasCalls) {
-				edits[index] = without(true, true)
+				edits[i] = without(true, true)
 			} else {
 				visible = true
 			}
 		case part.FinishReason == "":
 			keepText, keepCalls := hasText && !holdText, hasCalls && !holdCalls
-			edits[index] = without(holdText, holdCalls)
 			visible = visible || keepText || keepCalls || !hasText && !hasCalls
-			if keepText == hasText && keepCalls == hasCalls {
-				delete(edits, index)
+			if keepText != hasText || keepCalls != hasCalls {
+				edits[i] = without(holdText, holdCalls)
 			}
 		default:
 			visible = true
-			a.finish = part.FinishReason
+			g.locked(func() { a.finish = part.FinishReason })
 			blocked := g.conclude(r, a, chunk.Model)
-			if a.blocked = blocked != ""; a.blocked {
-				edits[index] = replaceWith(blocked)
+			g.locked(func() { a.blocked = blocked != "" })
+			if blocked != "" {
+				edits[i] = replaceWith(blocked)
 			} else if holdText || holdCalls && len(a.calls) > 0 {
-				edits[index] = func(choice, delta map[string]any) {
+				edits[i] = func(choice, delta map[string]any) {
 					without(holdText, holdCalls)(choice, delta)
 					delta["role"] = "assistant"
 					if holdText && a.reasoning.Len() > 0 {
@@ -605,7 +617,7 @@ func (g *gateway) onChunk(raw []byte) (any, error) {
 // replace the choice, or "".
 func (g *gateway) conclude(r *request, a *answer, model string) (blocked string) {
 	arrived := time.Now()
-	points, steps, c := r.client.Control.Checkpoints, []step{}, r.client
+	points, steps := r.client.Control.Checkpoints, []step{}
 	for _, call := range a.calls {
 		call.Type = first(call.Type, "function")
 		if points.ToolCall {
@@ -637,7 +649,7 @@ func (g *gateway) conclude(r *request, a *answer, model string) (blocked string)
 			g.newCall(r, call, time.Now())
 		}
 	default:
-		r.agent.output = c.capture(c.Observe.Capture.ModelOutput, a.text.String())
+		r.agent.output = r.turn.capture(r.client.Observe.Capture.ModelOutput, a.text.String())
 	}
 	r.agent.done = !r.called
 	return blocked
@@ -645,18 +657,18 @@ func (g *gateway) conclude(r *request, a *answer, model string) (blocked string)
 
 // recordAnswer keeps what the model said, also when the client gets something else. The caller
 // holds g.mu.
-func (g *gateway) recordAnswer(r *request, a *answer, model string, now time.Time) {
+func (g *gateway) recordAnswer(r *request, a *answer, model string, end time.Time) {
 	m := chatMessage{Role: "assistant", Content: encodeJSON(a.text.String()), ReasoningContent: a.reasoning.String()}
 	for _, call := range a.calls {
 		m.ToolCalls = append(m.ToolCalls, *call)
 	}
-	message := r.client.message(&m)
+	message := r.turn.message(&m)
 	message["finish_reason"] = a.finish
 	r.outputs = append(r.outputs, message)
 	set := r.span.attributes
 	set["gen_ai.output.messages"], set["gen_ai.response.model"] = r.outputs, model
 	set["gen_ai.response.finish_reasons"] = []string{a.finish}
-	r.span.end = now
+	r.span.end = end
 }
 
 // --- end of a request ------------------------------------------------------------------
@@ -673,11 +685,15 @@ func (g *gateway) onComplete(raw []byte) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	r := g.requests[in.RequestID]
-	if r == nil || r.finished || r.turn.closed {
+	if r == nil || r.finished {
+		return nil
+	}
+	r.finished = true
+	if r.turn.closed {
+		delete(g.requests, r.id)
 		return nil
 	}
 	now, set := time.Now(), r.span.attributes
-	r.finished = true
 	r.turn.open--
 	r.turn.last = now
 	if r.span.end.IsZero() {
@@ -689,15 +705,18 @@ func (g *gateway) onComplete(raw []byte) error {
 	if in.Outcome == "failed" || in.Outcome == "canceled" {
 		for _, index := range slices.Sorted(maps.Keys(r.choices)) {
 			if choice := r.choices[index]; !r.answered && choice.text.Len()+len(choice.calls) > 0 {
-				g.recordAnswer(r, choice, r.model, now) // what arrived before the end
+				g.recordAnswer(r, choice, r.model, r.span.end) // what arrived before the end
 			}
 		}
+	}
+	for index, a := range r.choices { // the text is no longer needed
+		r.choices[index] = &answer{finish: a.finish, blocked: a.blocked}
 	}
 	switch in.Outcome {
 	case "failed":
 		r.span.failure = fmt.Sprintf("HTTP %d", in.StatusCode)
 		// The error of a provider can quote the request, so it is content like an answer.
-		if text := r.client.capture(r.client.Observe.Capture.ModelOutput, shorten(in.Error, 500)); text != "" && text != notCaptured {
+		if text := r.turn.capture(r.client.Observe.Capture.ModelOutput, shorten(in.Error, 500)); text != "" && text != notCaptured {
 			r.span.failure += ": " + text
 		}
 		set["splunk_ao.status_code"] = in.StatusCode
@@ -795,13 +814,13 @@ func (g *gateway) collect(now time.Time, all bool) {
 		}
 	})
 	for _, t := range over {
-		if !t.sampled {
-			continue
+		if t.sampled {
+			guard("encoding", func() {
+				body, spans := t.encode()
+				g.batches = append(g.batches, &batch{client: t.client, body: body, spans: spans})
+			})
 		}
-		guard("encoding", func() {
-			body, spans := t.encode()
-			g.batches = append(g.batches, &batch{client: t.client, body: body, spans: spans})
-		})
+		t.spans, t.agents, t.requests = nil, nil, nil // a request that still runs keeps the turn
 	}
 	waiting := 0
 	for i, b := range slices.Backward(g.batches) { // the newest stay

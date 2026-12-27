@@ -56,7 +56,7 @@ sequenceDiagram
 
 - 插件是 CPA 进程里的一个 `.so` 文件，官方镜像不改动。去掉它就回到原版 CPA。
 - 请求路径上只做解析和检查；组装和发送 trace 在后台进行，AO 慢或不可用时，业务请求照常。
-- 队列、缓存、字段长度都有上限，超出就丢弃并记录日志。
+- 内存有上限：一条 trace 最多保留 16 MB 内容，所有未结束的 trace 合计 256 MB。超出后只记录调用、token 和耗时，内容显示为 `[omitted: this trace is too large]`。等待发送的 trace 超过 64 MB 或 200 条时，丢弃最旧的并记录日志。
 - 插件内部出错时自己兜住，再按 `fail_mode` 决定放行还是拦截。
 
 ## 2. 在 AO 中看到什么
@@ -118,7 +118,7 @@ bash deploy/scripts/10-prepare-namespace.sh && bash deploy/scripts/20-deploy.sh 
 
 - `deny` 和 `steer` 都会拦截；`steer` 的引导内容附在回答中（Roadmap R6）。`observe` 只记录。
 - 一个回答里有多个工具调用时，任何一个被拒绝就整体拦下（Roadmap R7）。
-- Agent Control 出错或超时（默认 2 秒）时，`fail_mode: open` 放行，`closed` 拦截。两种情况都记为“出错”，不会记成拒绝。连续 3 次没有回应后，15 秒内不再询问，直接按 `fail_mode` 处理，避免每次请求都等到超时。
+- Agent Control 出错或超时（默认 2 秒）时，`fail_mode: open` 放行，`closed` 拦截。两种情况都记为“出错”，不会记成拒绝。某个应用连续 3 次没有得到回应后，15 秒内不再为它询问，直接按 `fail_mode` 处理，避免每次请求都等到超时。其他应用不受影响。
 - 只有 Chat Completions 格式能检查内容。Responses 和 Anthropic 格式只做 `access` 检查，只记录基本的模型调用（Roadmap R2）。
 
 ## 5. 内容与隐私

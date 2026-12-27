@@ -167,9 +167,14 @@ func TestSilentAgentControlIsLeftAlone(t *testing.T) {
 	if asked > maxFailures {
 		t.Errorf("asked %d times", asked)
 	}
-	h.g.live.Load().ao.pauseUntil = time.Time{}
-	h.run(exchange{scope: bankScope, body: hello, reply: says("hi")})
+	h.run(exchange{scope: otherScope, body: hello, reply: says("hi")})
 	if h.ao.mu.Lock(); len(h.ao.evaluations) != asked+1 {
+		t.Error("the checks of another client must go on")
+	}
+	h.ao.mu.Unlock()
+	h.g.live.Load().ao.health["cpa-gateway-bank-app"].pauseUntil = time.Time{}
+	h.run(exchange{scope: bankScope, body: hello, reply: says("hi")})
+	if h.ao.mu.Lock(); len(h.ao.evaluations) != asked+2 {
 		t.Error("it must be asked again after the pause")
 	}
 	h.ao.mu.Unlock()
