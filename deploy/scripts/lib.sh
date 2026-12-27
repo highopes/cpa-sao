@@ -69,6 +69,20 @@ deploy_release() { # REPLICAS
     | grep -E '^(STATUS|REVISION):'
 }
 
+# ingress-nginx needs a few seconds to notice a new Pod or certificate. Until then it
+# answers 503 or presents the old certificate, although the release is ready.
+wait_for_ingress() {
+  local code="" i
+  gateway_target
+  for i in $(seq 1 60); do
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 --cacert "$ROOT/.work/cpa-ca.crt" \
+      --resolve "$CPA_HOST:$NODE_PORT:$NODE_IP" "https://$CPA_HOST:$NODE_PORT/v1/models" || true)"
+    [[ "$code" == 401 ]] && { log "ingress ready after $((i - 1)) s"; return 0; }
+    sleep 1
+  done
+  die "ingress answers $code without a key (expected 401)"
+}
+
 # Addresses used by the checks. Nodes do not resolve *.svc.cluster.local.
 gateway_target() {
   SERVICE_IP="$(kc get service "$RELEASE" -o jsonpath='{.spec.clusterIP}')"

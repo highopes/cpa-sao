@@ -13,6 +13,7 @@ current="$(helm -n "$NS" history "$RELEASE" -o json | jq -r '[.[] | select(.stat
 target="${1:-$((current - 1))}"
 [[ "$target" =~ ^[1-9][0-9]*$ && "$target" != "$current" ]] || die "usage: $0 [revision other than $current]"
 helm -n "$NS" rollback "$RELEASE" "$target" --wait --timeout 5m
+wait_for_ingress
 if [[ "$(helm -n "$NS" get values "$RELEASE" -o json | jq -r '.image.repository + "@" + .image.digest')" != "$CPA_IMAGE_REF" ]]; then
   log "NOTE  the image now differs from CPA_IMAGE_REF in cpa.conf; update it before the next 20-deploy.sh"
 fi

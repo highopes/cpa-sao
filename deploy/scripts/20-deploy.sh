@@ -6,5 +6,6 @@ start_log deploy
 load_settings
 kc get "secret/$RELEASE-tls" "secret/$RELEASE-config" >/dev/null || die "run 10-prepare-namespace.sh first"
 deploy_release 1
+wait_for_ingress
 kc get pods -o wide
 log "done; next: bash deploy/scripts/40-verify.sh"
