@@ -34,7 +34,7 @@
 | Prompt Injection (SLM) | Trace | 用户原文，不含客户端附加的系统提示词 |
 | Tool Selection Quality (SLM) | LLM span | 对话消息、可用工具、模型选择的工具 |
 
-成本由 AO 按模型名自动计算：`gpt-6-luna` 有价格，千问模型没有，成本显示为空。
+成本由 AO 按模型名自动计算：`gpt-6-luna` 有价格，千问模型没有，成本显示为 $0。
 
 ## 4. 检查写入和显示
 
