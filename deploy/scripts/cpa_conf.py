@@ -18,8 +18,7 @@ from pathlib import Path
 
 REQUIRED = (
     "CPA_CLUSTER_UID", "CPA_NAMESPACE", "CPA_HOST", "CPA_INGRESS_CLASS", "CPA_INGRESS_SERVICE", "CPA_IMAGE_REF",
-    "CPA_UPSTREAM_NAME", "CPA_UPSTREAM_BASE_URL", "CPA_UPSTREAM_API_KEY", "CPA_MODELS", "CPA_CLIENTS",
-    "CPA_MANAGEMENT_KEY",
+    "CPA_UPSTREAMS", "CPA_CLIENTS", "CPA_MANAGEMENT_KEY",
 )
 PORT = 8317
 SHUTDOWN_SECONDS = 20
@@ -41,13 +40,23 @@ def load(path: str) -> dict[str, str]:
             raise ConfError(f"{match[1]} is set more than once")
         conf[match[1]] = match[2] if match[2] is not None else match[3]
     missing = [key for key in REQUIRED if conf.get(key, "") in ("", "ReplaceMe")]
-    missing += [client_variable(name) for name in conf.get("CPA_CLIENTS", "").split()
-                if conf.get(client_variable(name), "") in ("", "ReplaceMe")]
+    derived = [variable("CPA_UPSTREAM", name, suffix) for name in conf.get("CPA_UPSTREAMS", "").split()
+               for suffix in ("BASE_URL", "API_KEY", "MODELS")]
+    derived += [variable(prefix, name) for name in conf.get("CPA_CLIENTS", "").split()
+                for prefix in ("CPA_CLIENT_KEY", "CPA_CLIENT_MODEL")]
+    missing += [key for key in derived if conf.get(key, "") in ("", "ReplaceMe")]
     if missing:
         raise ConfError("empty or still a placeholder: " + ", ".join(missing))
     keys = list(client_keys(conf).values())
     if len(set(keys)) != len(keys):
         raise ConfError("two clients share one key; every application needs its own")
+    known = all_models(conf)
+    if len(set(known)) != len(known):
+        raise ConfError("a model is offered by two upstreams")
+    unknown = [client_model(conf, name) for name in conf["CPA_CLIENTS"].split() if client_model(conf, name) not in known]
+    unknown += [model for model in reasoning(conf) if model not in known]
+    if unknown:
+        raise ConfError("no upstream offers " + ", ".join(sorted(set(unknown))))
     if conf["CPA_HOST"].endswith(".svc.cluster.local"):
         raise ConfError("CPA_HOST is the Ingress host for clients outside the cluster; do not reuse a Service name")
     if not re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}", conf["CPA_IMAGE_REF"]):
@@ -60,12 +69,51 @@ def service_url(conf: dict[str, str]) -> str:
     return f"http://{conf['CPA_NAMESPACE']}.{conf['CPA_NAMESPACE']}.svc.cluster.local:{PORT}/v1"
 
 
-def client_variable(name: str) -> str:
-    return "CPA_CLIENT_KEY_" + re.sub(r"[^A-Z0-9]", "_", name.upper())
+def variable(prefix: str, name: str, suffix: str = "") -> str:
+    """CPA_CLIENT_KEY + "my-app" -> CPA_CLIENT_KEY_MY_APP"""
+    return "_".join(filter(None, (prefix, re.sub(r"[^A-Z0-9]", "_", name.upper()), suffix)))
 
 
 def client_keys(conf: dict[str, str]) -> dict[str, str]:
-    return {name: conf[client_variable(name)] for name in conf["CPA_CLIENTS"].split()}
+    return {name: conf[variable("CPA_CLIENT_KEY", name)] for name in conf["CPA_CLIENTS"].split()}
+
+
+def client_model(conf: dict[str, str], name: str) -> str:
+    return conf[variable("CPA_CLIENT_MODEL", name)]
+
+
+def upstream(conf: dict[str, str], name: str) -> dict:
+    get = lambda suffix: conf[variable("CPA_UPSTREAM", name, suffix)]  # noqa: E731
+    return {"base_url": get("BASE_URL").rstrip("/"), "api_key": get("API_KEY"), "models": get("MODELS").split()}
+
+
+def all_models(conf: dict[str, str]) -> list[str]:
+    return [model for name in conf["CPA_UPSTREAMS"].split() for model in upstream(conf, name)["models"]]
+
+
+def reasoning(conf: dict[str, str]) -> dict[str, tuple[str, list[str]]]:
+    """CPA_REASONING as {model: (default effort, supported efforts)}"""
+    result = {}
+    for entry in conf.get("CPA_REASONING", "").split():
+        match = re.fullmatch(r"([^=\s]+)=([a-z]+):([a-z]+(?:,[a-z]+)*)", entry)
+        if not match or match[2] not in match[3].split(","):
+            raise ConfError("CPA_REASONING must be <model>=<default>:<value>,<value>...")
+        result[match[1]] = (match[2], match[3].split(","))
+    return result
+
+
+def render_upstream(conf: dict[str, str], name: str) -> dict:
+    source, efforts, models = upstream(conf, name), reasoning(conf), []
+    openai = source["base_url"].startswith("https://api.openai.com/")
+    for model in source["models"]:
+        entry: dict = {"name": model, "alias": model}
+        if openai:
+            entry["use-max-completion-tokens"] = True  # current OpenAI models reject max_tokens
+        if model in efforts:
+            # Without this list CPA only knows low, medium and high, and turns "none" into "low".
+            entry["thinking"] = {"levels": efforts[model][1]}
+        models.append(entry)
+    return {"name": name, "base-url": source["base_url"], "keys": [{"api-key": source["api_key"]}], "models": models}
 
 
 def bcrypt_hash(secret: str, context: str) -> str:
@@ -108,16 +156,14 @@ def render(conf: dict[str, str]) -> dict:
             "disable-control-panel": True,
         },
         "access": {"api-keys": list(client_keys(conf).values())},
-        # There is a single upstream credential. Retries are left to the clients, and an
+        # Every model has a single upstream credential. Retries are left to the clients, and an
         # upstream error must not take the credential out of service for a minute.
         "routing": {"retry": {"request-retry": 0}, "cooldown": {"disable-cooling": True}},
         "oauth": {"auth-dir": "/data/auths"},
-        "api-keys": {"openai-compatibility": [{
-            "name": conf["CPA_UPSTREAM_NAME"],
-            "base-url": conf["CPA_UPSTREAM_BASE_URL"].rstrip("/"),
-            "keys": [{"api-key": conf["CPA_UPSTREAM_API_KEY"]}],
-            "models": [{"name": model, "alias": model} for model in conf["CPA_MODELS"].split()],
-        }]},
+        "api-keys": {"openai-compatibility": [render_upstream(conf, name) for name in conf["CPA_UPSTREAMS"].split()]},
+        "requests": {"payload": {"default": [
+            {"models": [{"name": model, "protocol": "openai"}], "params": {"reasoning_effort": default}}
+            for model, (default, _) in reasoning(conf).items()]}},
         "observability": {"logs": {"debug": False, "logging-to-file": False, "request-log": False}},
         "plugins": {"enabled": False},
     }

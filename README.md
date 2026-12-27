@@ -26,11 +26,13 @@ flowchart LR
   cb -->|"HTTPS + 客户端 Key"| ing --> cpa
   bank -->|"集群内 HTTP + 客户端 Key"| cpa
   bank -->|"直连"| pc["Pinecone"]
-  cpa -->|"上游 Key"| llm["模型服务（百炼）"]
+  cpa -->|"上游 Key"| ali["百炼<br/>qwen-flash"]
+  cpa -->|"上游 Key"| oai["OpenAI<br/>gpt-6-luna"]
   cpa -.->|"异步 OTLP/JSON"| ingest
   cpa -.->|"同步评估"| ac
 ```
 
+- 两个应用使用不同的模型提供商：CodeBuddy 用百炼，multi-agent-bank 用 OpenAI。
 - 上游模型的 Key 只保存在 CPA。每个应用有自己的客户端 Key，网关据此识别应用。
 - 只在内网提供服务，不发布到公网。
 - 官方镜像不改动。插件是一个 `.so` 文件，关掉它就回到原版 CPA。

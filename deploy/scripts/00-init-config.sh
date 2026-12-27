@@ -1,25 +1,31 @@
 #!/usr/bin/env bash
 # Create cpa.conf from cpa.conf.example: read the cluster UID, generate the client and
-# management keys, and import the upstream URL and key from another private file.
+# management keys, and import values from other private files (KEY=value or TOML).
 #
-#   bash deploy/scripts/00-init-config.sh --upstream-from FILE URL_VARIABLE KEY_VARIABLE
+#   bash deploy/scripts/00-init-config.sh [--import SETTING FILE NAME]...
+#
+#   --import CPA_UPSTREAM_OPENAI_API_KEY other/secrets.toml openai_api_key
 #
 # Existing values are kept: run it again after adding a client to CPA_CLIENTS. Nothing
 # secret is printed.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
-[[ "${1:-}" == --upstream-from && $# -eq 4 ]] || die "usage: $0 --upstream-from FILE URL_VARIABLE KEY_VARIABLE"
-[[ -f "$2" ]] || die "file not found: $2"
+imports=()
+while [[ $# -gt 0 ]]; do
+  [[ "$1" == --import && $# -ge 4 && "$2" == CPA_* ]] || die "usage: $0 [--import SETTING FILE NAME]..."
+  [[ -f "$3" ]] || die "file not found: $3"
+  imports+=("$2" "$3" "$4"); shift 4
+done
 need kubectl; need python3
 umask 077
 [[ -f "$CONFIG_FILE" ]] || install -m 600 "$ROOT/cpa.conf.example" "$CONFIG_FILE"
 uid="$(kubectl get namespace kube-system -o jsonpath='{.metadata.uid}')"
-python3 - "$CONFIG_FILE" "$uid" "$2" "$3" "$4" <<'PY'
+python3 - "$CONFIG_FILE" "$uid" ${imports[@]+"${imports[@]}"} <<'PY'
 import os, re, secrets, sys, tempfile
 from pathlib import Path
 
-path, uid, source, url_name, key_name = Path(sys.argv[1]), *sys.argv[2:6]
-LINE = re.compile(r'([A-Z][A-Z0-9_]*)=(?:"([^"]*)"|(\S*))\s*')
+path, uid, imports = Path(sys.argv[1]), sys.argv[2], sys.argv[3:]
+LINE = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:"([^"]*)"|(\S*))\s*')
 
 
 def read(file):
@@ -27,9 +33,13 @@ def read(file):
     return {m[1]: m[2] if m[2] is not None else m[3] for m in pairs if m}
 
 
-conf, upstream = read(path), read(source)
-wanted = {"CPA_CLUSTER_UID": uid, "CPA_UPSTREAM_BASE_URL": upstream[url_name], "CPA_UPSTREAM_API_KEY": upstream[key_name],
-          "CPA_MANAGEMENT_KEY": secrets.token_urlsafe(32)}
+conf = read(path)
+wanted = {"CPA_CLUSTER_UID": uid, "CPA_MANAGEMENT_KEY": secrets.token_urlsafe(32)}
+for setting, file, name in zip(*[iter(imports)] * 3):
+    value = read(file).get(name)
+    if not value:
+        raise SystemExit(f"ERROR: {Path(file).name} has no value for {name}")
+    wanted[setting] = value
 for client in conf["CPA_CLIENTS"].split():
     wanted["CPA_CLIENT_KEY_" + re.sub(r"[^A-Z0-9]", "_", client.upper())] = "cpa-" + secrets.token_urlsafe(32)
 new = {key: value for key, value in wanted.items() if conf.get(key, "") in ("", "ReplaceMe")}

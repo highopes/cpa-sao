@@ -8,7 +8,7 @@
 | --- | --- |
 | `<OPS_NODE>` | 能执行 `kubectl`、`helm` 的集群节点，本仓库的工作副本在 `/root/<WORKDIR>` |
 | `<NODE_IP>` | 任一集群节点的内网 IP |
-| `<PRIVATE_FILE>` | 已保存上游地址和 Key 的私有配置文件 |
+| `<FILE>`、`<NAME>` | 已保存上游地址或 Key 的私有文件，以及其中的变量名。支持 `KEY="值"` 和 TOML |
 
 ## 1. 部署后的样子
 
@@ -36,7 +36,10 @@
 ```bash
 git clone https://github.com/highopes/cpa-sao.git /root/<WORKDIR> && chmod 700 /root/<WORKDIR>
 cd /root/<WORKDIR>
-bash deploy/scripts/00-init-config.sh --upstream-from <PRIVATE_FILE> <URL 变量名> <Key 变量名>
+bash deploy/scripts/00-init-config.sh \
+  --import CPA_UPSTREAM_BAILIAN_BASE_URL <FILE> <NAME> \
+  --import CPA_UPSTREAM_BAILIAN_API_KEY <FILE> <NAME> \
+  --import CPA_UPSTREAM_OPENAI_API_KEY <FILE> <NAME>
 bash deploy/scripts/10-prepare-namespace.sh
 bash deploy/scripts/20-deploy.sh
 bash deploy/scripts/40-verify.sh --compare-direct
@@ -44,7 +47,7 @@ bash deploy/scripts/40-verify.sh --compare-direct
 
 | 脚本 | 做什么 |
 | --- | --- |
-| `00-init-config.sh` | 生成私有配置 `cpa.conf`：写入集群 UID，生成客户端 Key 和管理密钥，从 `<PRIVATE_FILE>` 导入上游地址和 Key。已有的值保留，屏幕上只显示变量名 |
+| `00-init-config.sh` | 生成私有配置 `cpa.conf`：写入集群 UID，生成客户端 Key 和管理密钥，用 `--import` 从其他私有文件导入上游地址和 Key。已有的值保留，屏幕上只显示变量名 |
 | `10-prepare-namespace.sh` | 创建命名空间、自签证书（3 年）和 CPA 配置 Secret。可重复执行 |
 | `20-deploy.sh` | 安装或升级 Helm release |
 | `40-verify.sh` | 检查认证、模型列表、流式和非流式对话、工具调用、管理接口。`--compare-direct` 再把同样的请求直接发给上游，对比输入 token、思考、工具调用和结束原因。会调用模型 |
@@ -66,7 +69,16 @@ kubectl -n cpa logs deploy/cpa -c cpa --since=5m | grep public-check     # 在 <
 
 ## 3. 配置
 
-所有设置都在 `cpa.conf`，各项含义见 [`cpa.conf.example`](../cpa.conf.example)。修改后执行：
+所有设置都在 `cpa.conf`，各项含义见 [`cpa.conf.example`](../cpa.conf.example)。默认配置了两个模型提供商，每个应用用不同的一个：
+
+| 应用 | 提供商 | 模型 |
+| --- | --- | --- |
+| multi-agent-bank | OpenAI | `gpt-6-luna` |
+| CodeBuddy | 百炼 | `qwen-flash` |
+
+`qwen3.7-flash`（百炼）是 multi-agent-bank 的备用模型。
+
+修改后执行：
 
 ```bash
 bash deploy/scripts/10-prepare-namespace.sh && bash deploy/scripts/20-deploy.sh
@@ -79,10 +91,12 @@ bash deploy/scripts/10-prepare-namespace.sh && bash deploy/scripts/20-deploy.sh
 | 设置 | 值 | 原因 |
 | --- | --- | --- |
 | `routing.retry.request-retry` | 0（默认 3） | 客户端自己会重试，两边相乘会放大请求 |
-| `routing.cooldown.disable-cooling` | true（默认 false） | 只有一个上游 Key。默认情况下，上游报一次 5xx，这个 Key 会停用约 1 分钟，所有请求都失败 |
+| `routing.cooldown.disable-cooling` | true（默认 false） | 每个模型只有一个上游 Key。默认情况下，上游报一次 5xx，这个 Key 会停用约 1 分钟，所有请求都失败 |
 | `server.shutdown-timeout` | 20 秒（默认 0） | 默认会立即切断正在处理的请求 |
 | `server.commercial-mode` | true（默认 false） | 默认情况下，上游每次报错，CPA 都会把**完整请求（含提示词）写入日志文件**。打开后不再写 |
 | `management.*` | 只存 bcrypt 哈希，`allow-remote: false`，关闭网页面板 | 管理接口会明文返回客户端 Key 和上游 Key |
+
+**推理档位**（`CPA_REASONING`）：`gpt-6-luna` 在 Chat Completions 接口上，只有 `reasoning_effort` 为 `none` 时才能调用工具，而 OpenAI 的默认值是 `medium`。网关在客户端没有指定时补上 `none`，应用不用修改。要列出模型支持的全部档位，否则 CPA 会把客户端发来的 `none` 改成 `low`。
 
 > **不要设置环境变量 `MANAGEMENT_PASSWORD`。** 它会让 `allow-remote: false` 失效，管理接口随之对整个集群开放。
 
@@ -92,8 +106,11 @@ CPA 运行时会改写自己的配置文件，所以 Pod 用的是一份副本�
 
 ## 4. 增加应用和模型
 
-- **应用**：在 `CPA_CLIENTS` 中加上名字，再运行 `00-init-config.sh`（参数与安装时相同），它只为缺少 Key 的应用生成新 Key。然后按第 3 节部署。每个应用用自己的 Key，不要共用。
-- **模型**：在 `CPA_MODELS` 中加上上游的模型名，然后按第 3 节部署。所有应用都能看到全部模型；按应用限制由插件负责。
+- **应用**：在 `CPA_CLIENTS` 中加上名字，设置 `CPA_CLIENT_MODEL_…`，再运行 `00-init-config.sh`（不带参数），它只为缺少 Key 的应用生成新 Key。然后按第 3 节部署。每个应用用自己的 Key，不要共用。
+- **模型**：在对应提供商的 `CPA_UPSTREAM_…_MODELS` 中加上模型名，然后按第 3 节部署。
+- **提供商**：在 `CPA_UPSTREAMS` 中加上名字，并设置它的 `…_BASE_URL`、`…_API_KEY`、`…_MODELS`。必须兼容 OpenAI 的 Chat Completions 接口。
+
+所有应用都能使用全部模型；按应用限制由插件负责。
 
 客户端需要自己的 Key 时，用管道传递，不要显示在屏幕上。
 
@@ -101,7 +118,7 @@ CPA 运行时会改写自己的配置文件，所以 Pod 用的是一份副本�
 
 | 要换什么 | 步骤 |
 | --- | --- |
-| 上游 Key | 修改 `CPA_UPSTREAM_API_KEY`，按第 3 节部署 |
+| 上游 Key | 修改 `CPA_UPSTREAM_…_API_KEY`，按第 3 节部署 |
 | 某个应用的 Key | 把它的 `CPA_CLIENT_KEY_…` 改回 `ReplaceMe`，运行 `00-init-config.sh`，按第 3 节部署，再更新该应用。中间这段时间该应用会收到 401 |
 | 管理密钥 | 同上，变量为 `CPA_MANAGEMENT_KEY` |
 | 自签证书 | `kubectl -n cpa delete secret cpa-tls`，运行 `10-prepare-namespace.sh`（修改 `CPA_HOST` 时会自动重签，不用先删除），再把新的 `.work/cpa-ca.crt` 发给集群外的客户端 |

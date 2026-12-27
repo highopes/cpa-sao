@@ -41,6 +41,7 @@ class Endpoint:
         host, _, port = address.partition(":")
         self.address = (host or self.host, int(port or url.port or (443 if self.https else 80)))
         self.context = ssl.create_default_context(cafile=ca or None) if self.https else None
+        self.defaults: dict[str, dict] = {}  # model -> request parameters the gateway would add
 
     def request(self, method: str, path: str, body: dict | None = None, key: str | None = None):
         sock = socket.create_connection(self.address, timeout=120)
@@ -56,7 +57,7 @@ class Endpoint:
         return connection.getresponse()
 
     def chat(self, model: str, messages: list, stream: bool, tools: bool) -> dict:
-        body = {"model": model, "messages": messages, "stream": stream, "temperature": 0}
+        body = {"model": model, "messages": messages, "stream": stream, "temperature": 0, **self.defaults.get(model, {})}
         if stream:
             body["stream_options"] = {"include_usage": True}
         if tools:
@@ -113,7 +114,7 @@ def summary(r: dict) -> str:
 
 
 def check_gateway(conf: dict, args, report: Report) -> None:
-    models = sorted(conf["CPA_MODELS"].split())
+    models = sorted(cpa_conf.all_models(conf))
     keys = cpa_conf.client_keys(conf)
     entries = {"service": Endpoint(cpa_conf.service_url(conf), address=args.service)}
     if args.ingress:
@@ -153,13 +154,17 @@ def check_gateway(conf: dict, args, report: Report) -> None:
 
 def compare_direct(conf: dict, args, report: Report) -> None:
     key = next(iter(cpa_conf.client_keys(conf).values()))
-    direct = Endpoint(conf["CPA_UPSTREAM_BASE_URL"], conf["CPA_UPSTREAM_API_KEY"])
+    direct = {}
+    for provider in map(lambda name: cpa_conf.upstream(conf, name), conf["CPA_UPSTREAMS"].split()):
+        endpoint = Endpoint(provider["base_url"], provider["api_key"])
+        endpoint.defaults = {model: {"reasoning_effort": default} for model, (default, _) in cpa_conf.reasoning(conf).items()}
+        direct.update(dict.fromkeys(provider["models"], endpoint))
     gateway = Endpoint(cpa_conf.service_url(conf), key, args.service)
-    for model in conf["CPA_MODELS"].split():
+    for model in direct:
         for stream in (False, True):
             for messages, tools in ((CHAT, False), (TOOL_CHAT, True)):
                 name = f"{model} {'stream' if stream else 'plain'}{' tool' if tools else ''}"
-                a, b = (e.chat(model, messages, stream, tools) for e in (direct, gateway))
+                a, b = (e.chat(model, messages, stream, tools) for e in (direct[model], gateway))
                 print(f"      direct   {summary(a)}\n      gateway  {summary(b)}")
                 same = {
                     "input tokens": a["usage"].get("prompt_tokens") == b["usage"].get("prompt_tokens"),

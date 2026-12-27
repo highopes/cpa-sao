@@ -20,19 +20,29 @@ CPA_INGRESS_SERVICE="galileo/ingress-nginx-controller"
 # <repository>@sha256:<digest>; tags are not accepted. This is v8.1.38.
 CPA_IMAGE_REF="docker.io/eceasy/cli-proxy-api@sha256:0d70c7f81244a8a90e9a3925325f9cf26a3b420b76cecf3a65a9d52e80405057"
 
-# --- Upstream model provider (OpenAI-compatible) ---------------------------------
-CPA_UPSTREAM_NAME="bailian"
-CPA_UPSTREAM_BASE_URL="ReplaceMe"
-CPA_UPSTREAM_API_KEY="ReplaceMe"
-# Models offered to the clients, separated by spaces (same name as upstream).
-CPA_MODELS="qwen3.7-flash qwen-flash"
+# --- Upstream model providers (OpenAI-compatible) ----------------------------------
+# Names separated by spaces. Provider "my-llm" is configured by CPA_UPSTREAM_MY_LLM_BASE_URL,
+# ..._API_KEY and ..._MODELS (models offered to the clients, same name as upstream).
+CPA_UPSTREAMS="bailian openai"
+CPA_UPSTREAM_BAILIAN_BASE_URL="ReplaceMe"
+CPA_UPSTREAM_BAILIAN_API_KEY="ReplaceMe"
+CPA_UPSTREAM_BAILIAN_MODELS="qwen-flash qwen3.7-flash"
+CPA_UPSTREAM_OPENAI_BASE_URL="https://api.openai.com/v1"
+CPA_UPSTREAM_OPENAI_API_KEY="ReplaceMe"
+CPA_UPSTREAM_OPENAI_MODELS="gpt-6-luna"
+# Reasoning effort, as <model>=<default>:<all supported values>. The default is added when a
+# client sends none. gpt-6-luna calls tools on Chat Completions only with "none".
+CPA_REASONING="gpt-6-luna=none:none,low,medium,high,xhigh,max"
 
 # --- Clients -------------------------------------------------------------------
 # One key per application; never share a key between applications.
-# The key of client "my-app" is stored in CPA_CLIENT_KEY_MY_APP.
+# Client "my-app" is configured by CPA_CLIENT_KEY_MY_APP and CPA_CLIENT_MODEL_MY_APP, the
+# model it is set up to use. CPA itself lets every client use every model.
 CPA_CLIENTS="multi-agent-bank codebuddy"
 CPA_CLIENT_KEY_MULTI_AGENT_BANK="ReplaceMe"
+CPA_CLIENT_MODEL_MULTI_AGENT_BANK="gpt-6-luna"
 CPA_CLIENT_KEY_CODEBUDDY="ReplaceMe"
+CPA_CLIENT_MODEL_CODEBUDDY="qwen-flash"
 
 # --- Management API ---------------------------------------------------------------
 # Only a bcrypt hash of this key reaches the cluster. The API answers to local

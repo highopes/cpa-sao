@@ -6,12 +6,15 @@
 #   bash deploy/scripts/50-connect-bank.sh BANK_DIR gateway [--headers]
 #   bash deploy/scripts/50-connect-bank.sh BANK_DIR upstream
 #
-# --headers also turns on the session and agent request headers (needs an application
+# gateway uses the model CPA_CLIENT_MODEL_MULTI_AGENT_BANK; upstream returns to the provider
+# and model below. --headers also turns on the session and agent request headers (needs an application
 # image with APP_MODEL_GATEWAY_HEADERS). URL and key come from cpa.conf, so the bank
 # configuration holds the upstream key only while it is connected to the upstream.
 # Switching replaces the Pod: open chats are lost.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
+UPSTREAM_PROVIDER=bailian
+UPSTREAM_MODEL=qwen3.7-flash
 usage() { die "usage: $0 BANK_DIR status | gateway [--headers] | upstream"; }
 [[ $# -ge 2 && $# -le 3 && -f "$1/deploy/imlab/20-deploy.sh" ]] || usage
 BANK_DIR="$(cd "$1" && pwd)"; ACTION="$2"; HEADERS=false
@@ -23,22 +26,25 @@ BANK_CONF="$BANK_DIR/kup.conf.imlab"
 load_settings
 
 bank_settings() { # status | gateway | upstream; prints no key
-  python3 - "$CONFIG_FILE" "$BANK_CONF" "$1" "$HEADERS" "$(dirname "$CONF_TOOL")" <<'PY'
+  python3 - "$CONFIG_FILE" "$BANK_CONF" "$1" "$HEADERS" "$(dirname "$CONF_TOOL")" "$UPSTREAM_PROVIDER" "$UPSTREAM_MODEL" <<'PY'
 import os, re, sys, tempfile
 from pathlib import Path
 
-cpa_path, bank_path, action, headers, tools = sys.argv[1:6]
+cpa_path, bank_path, action, headers, tools, provider, model = sys.argv[1:8]
 sys.dont_write_bytecode = True
 sys.path.insert(0, tools)
 import cpa_conf
 
 conf, bank = cpa_conf.load(cpa_path), Path(bank_path)
 lines = bank.read_text(encoding="utf-8").splitlines(keepends=True)
-URL, KEY, FLAG = "GALILEO_APP_MODEL_BASE_URL", "GALILEO_APP_MODEL_API_KEY", "IMLAB_MODEL_GATEWAY_HEADERS"
+URL, KEY, MODEL, FLAG = ("GALILEO_APP_MODEL_BASE_URL", "GALILEO_APP_MODEL_API_KEY", "GALILEO_APP_MODEL_NAME",
+                         "IMLAB_MODEL_GATEWAY_HEADERS")
+source = cpa_conf.upstream(conf, provider)
 routes = {
-    "gateway": (cpa_conf.service_url(conf), conf[cpa_conf.client_variable("multi-agent-bank")]),
-    "upstream": (conf["CPA_UPSTREAM_BASE_URL"], conf["CPA_UPSTREAM_API_KEY"]),
+    "gateway": (cpa_conf.service_url(conf), cpa_conf.client_keys(conf)["multi-agent-bank"]),
+    "upstream": (source["base_url"], source["api_key"]),
 }
+models = {"gateway": cpa_conf.client_model(conf, "multi-agent-bank"), "upstream": model}
 
 
 def position(name):
@@ -65,6 +71,7 @@ if action != "status":
     url, key = routes[action]
     put(URL, url)
     put(KEY, key)
+    put(MODEL, models[action])
     put(FLAG, headers)
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=bank.parent, prefix="kup.conf.imlab.", delete=False) as handle:
         handle.writelines(lines)
@@ -72,7 +79,7 @@ if action != "status":
     os.replace(handle.name, bank)
 route = next((name for name, pair in routes.items() if (get(URL).rstrip("/"), get(KEY)) == (pair[0].rstrip("/"), pair[1])),
              "unknown (URL and key match neither the gateway nor the upstream)")
-print(f"configured route: {route}; headers: {get(FLAG) or 'false'}; AO instrumentation: {get('IMLAB_AO_INSTRUMENTATION')}")
+print(f"configured route: {route}; model: {get(MODEL)}; headers: {get(FLAG) or 'false'}; AO instrumentation: {get('IMLAB_AO_INSTRUMENTATION')}")
 PY
 }
 
