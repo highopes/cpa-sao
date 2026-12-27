@@ -21,14 +21,16 @@ umask 077
 [[ -f "$CONFIG_FILE" ]] || install -m 600 "$ROOT/cpa.conf.example" "$CONFIG_FILE"
 uid="$(kubectl get namespace kube-system -o jsonpath='{.metadata.uid}')"
 python3 - "$CONFIG_FILE" "$uid" ${imports[@]+"${imports[@]}"} <<'PY'
-import os, re, secrets, sys, tempfile
+import os, re, secrets, sys, tempfile, tomllib
 from pathlib import Path
 
 path, uid, imports = Path(sys.argv[1]), sys.argv[2], sys.argv[3:]
-LINE = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:"([^"]*)"|(\S*))\s*')
+LINE = re.compile(r'([A-Z][A-Z0-9_]*)=(?:"([^"]*)"|(\S*))\s*')
 
 
 def read(file):
+    if ".toml" in Path(file).suffixes:
+        return {k: v for k, v in tomllib.loads(Path(file).read_text(encoding="utf-8")).items() if isinstance(v, str)}
     pairs = (LINE.fullmatch(line) for line in Path(file).read_text(encoding="utf-8").splitlines())
     return {m[1]: m[2] if m[2] is not None else m[3] for m in pairs if m}
 
