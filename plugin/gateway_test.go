@@ -26,18 +26,18 @@ func on(name string, reply map[string]any) func(map[string]any) (int, map[string
 func TestDeniedInput(t *testing.T) {
 	for _, stream := range []bool{false, true} {
 		h := start(t, baseClients)
-		h.ao.decide = on("user-input", match("deny", "no-injection"))
+		h.ao.decide = on("user-input", match("deny", "no-injection-clone-77fb072b6c74400e"))
 		e := exchange{scope: bankScope, body: hello, reply: says("never")}
 		if stream {
 			e.reply, e.chunks = "", []string{delta(`{"content":"never"}`, "stop")}
 		}
 		got := h.run(e)
-		if !strings.Contains(got, "[Splunk AO] Blocked by control: no-injection") || strings.Contains(got, "never") ||
+		if !strings.Contains(got, `"[Splunk AO] Blocked by control: no-injection"`) || strings.Contains(got, "never") ||
 			strings.HasPrefix(got, "data: ") != stream || strings.HasSuffix(got, "data: [DONE]\n\n") != stream {
 			t.Fatalf("stream %v: client got %q", stream, got)
 		}
 		trace := h.one()
-		wantTree(t, trace, "invoke_agent supervisor\n  no-injection\n")
+		wantTree(t, trace, "invoke_agent supervisor\n  no-injection-clone-77fb072b6c74400e\n")
 		if tags := trace.spans[0].Attributes["splunk_ao.tags"]; tags != `["blocked"]` {
 			t.Errorf("tags %v", tags)
 		}

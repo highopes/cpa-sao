@@ -12,6 +12,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"regexp"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -364,6 +365,9 @@ func (g *gateway) check(r *request, steps []step) (blocked string, failed bool) 
 	return blocked, failed
 }
 
+// cloneSuffix is what the console adds to the name of a Control when it attaches it to a stream.
+var cloneSuffix = regexp.MustCompile(`-clone-[0-9a-f]{8,}$`)
+
 func blocks(c *controlResult) bool { return c.Action == "deny" || c.Action == "steer" }
 
 // decide applies the result of one evaluation. An error is not a denial: fail_mode decides.
@@ -372,7 +376,7 @@ func (c *client) decide(o outcome) (blocked string, failed bool) {
 		var names, guidance []string
 		for i := range o.result.Matches {
 			if match := &o.result.Matches[i]; blocks(match) {
-				names = append(names, match.ControlName)
+				names = append(names, cloneSuffix.ReplaceAllString(match.ControlName, ""))
 				if match.Action == "steer" && match.SteeringContext != nil {
 					guidance = append(guidance, match.SteeringContext.Message)
 				}
