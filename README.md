@@ -42,8 +42,8 @@ flowchart LR
 | 部分 | 状态 |
 | --- | --- |
 | CPA 部署（不带插件） | ✅ 已部署并验证 |
-| multi-agent-bank 接入 | 进行中 |
-| CodeBuddy 接入 | 未开始 |
+| multi-agent-bank 接入 | ✅ 已接入，使用 OpenAI `gpt-6-luna` |
+| CodeBuddy 接入 | ✅ 已接入，使用百炼模型 |
 | `splunk-ao` 插件：观测 | 未开始 |
 | `splunk-ao` 插件：控制 | 未开始 |
 
@@ -52,6 +52,8 @@ flowchart LR
 | 文档 | 内容 |
 | --- | --- |
 | [docs/install-cpa.md](docs/install-cpa.md) | CPA 的安装、配置、升级、回退、更换 Key、卸载 |
+| [docs/integrate-multi-agent-bank.md](docs/integrate-multi-agent-bank.md) | multi-agent-bank 的接入、会话请求头、恢复直连 |
+| [docs/integrate-codebuddy.md](docs/integrate-codebuddy.md) | CodeBuddy 的安装、配置、登录、外部连接、卸载 |
 
 ## Roadmap（以后待解决）
 

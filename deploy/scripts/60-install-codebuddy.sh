@@ -3,11 +3,13 @@
 # that host. The client key is read from standard input:
 #
 #   <print the key> | bash deploy/scripts/60-install-codebuddy.sh --node-ip IP --ca FILE \
-#       [--host cpa.imlab.internal] [--port 31443] [--node /usr/bin/node] [--version 2.192.0]
+#       [--model qwen-flash] [--other-model gpt-6-luna] [--host cpa.imlab.internal] \
+#       [--port 31443] [--node /usr/bin/node] [--version 2.192.0]
 #   bash deploy/scripts/60-install-codebuddy.sh --uninstall
 #
 # It uses its own directory (/opt/codebuddy) and an existing Node.js, and does not touch other
-# npm packages. An existing ~/.codebuddy/models.json is backed up.
+# npm packages. An existing ~/.codebuddy/models.json is backed up. Run it again to change a
+# setting; --model is used for everything, --other-model is only offered in /model.
 set -euo pipefail
 HOST=cpa.imlab.internal PORT=31443 VERSION=2.192.0 NODE=/usr/bin/node NODE_IP="" CA=""
 PREFIX=/opt/codebuddy CONF=/etc/codebuddy-cpa COMMAND=/usr/local/bin/codebuddy
@@ -26,7 +28,7 @@ while [[ $# -gt 0 ]]; do
   [[ $# -ge 2 ]] || die "missing value for $1"
   case "$1" in
     --node-ip) NODE_IP="$2" ;; --ca) CA="$2" ;; --host) HOST="$2" ;; --port) PORT="$2" ;;
-    --node) NODE="$2" ;; --version) VERSION="$2" ;; *) die "unknown option $1" ;;
+    --node) NODE="$2" ;; --model) MODEL="$2" ;; --other-model) OTHER_MODEL="$2" ;; --version) VERSION="$2" ;; *) die "unknown option $1" ;;
   esac
   shift 2
 done
