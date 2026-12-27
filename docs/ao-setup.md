@@ -27,12 +27,14 @@
 
 ## 3. 评估器
 
-在 Agent Stream 页面点 “Configure Evaluators” 打开。适合这里的 Luna（SLM）评估器：
+在 Agent Stream 页面点 **Configure Evaluators**，打开开关后点 **Apply**，否则不会保存。点 Apply 后可以选择对过去的 trace 补算。适合这里的 Luna（SLM）评估器：
 
 | 评估器 | 作用的层级 | 它看到的输入 |
 | --- | --- | --- |
 | Prompt Injection (SLM) | Trace | 用户原文，不含客户端附加的系统提示词 |
 | Tool Selection Quality (SLM) | LLM span | 对话消息、可用工具、模型选择的工具 |
+
+Luna 有输入长度上限。CodeBuddy 每次请求约 2.3 万 token，超过上限时评估器报错 “The input is too long”。[`deploy/splunk-ao.yaml`](../deploy/splunk-ao.yaml) 因此不记录 CodeBuddy 的系统提示词和工具说明（内容固定不变，工具名仍保留），评估恢复正常，一条 trace 也从约 210 KB 减到 40 KB。
 
 成本由 AO 按模型名自动计算：`gpt-6-luna` 有价格，千问模型没有，成本显示为 $0。
 

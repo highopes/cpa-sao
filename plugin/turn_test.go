@@ -295,6 +295,26 @@ observe: {max_field_bytes: 40, redact: ['\d{4}-\d{4}'], capture: {tool_results: 
 	}
 }
 
+func TestEveryCaptureSwitch(t *testing.T) {
+	content := map[string]string{"user_input": "What credit cards", "system_prompt": "You are a supervisor", "tool_definitions": "Hand off", "tool_arguments": "cards\\", "tool_results": "orbit card",
+		"model_output": "We offer the Orbit card."}
+	for name, text := range content {
+		h := start(t, "observe: {capture: {"+name+": false}}\n"+baseClients)
+		for _, e := range bankTurn(true) {
+			h.run(e)
+		}
+		raw := h.one().raw
+		for other, visible := range content {
+			if strings.Contains(raw, visible) != (other != name) {
+				t.Errorf("%s: false, but %q (%s) in the export: %v", name, visible, other, other == name)
+			}
+		}
+		if strings.Contains(raw, text) || !strings.Contains(raw, "transfer_to_credit-card-agent") {
+			t.Errorf("%s: names of tools must stay", name)
+		}
+	}
+}
+
 func TestLongHistoryIsShortened(t *testing.T) {
 	h := start(t, baseClients)
 	filler := strings.Repeat(`{"role":"assistant","content":"`+strings.Repeat("x", 30000)+`"},`, 40)
